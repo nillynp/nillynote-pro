@@ -1,18 +1,17 @@
 // ============================================================================
-// NillyNote Pro — Ultra-Light Native Windows 11 Pro Notepad
+// NillyNote Pro v1.2.0 — Ultra-Light Notepad + Word & Excel Basics
 // created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/
 // Strictly C# 5 compatible (.NET Framework 4.x csc.exe — 0 external DLLs)
-// Replaces Windows Notepad (18 MB) in ~60 KB EXE & 0 MB background RAM!
+// Replaces Notepad + Basic Word/Excel in ~170 KB EXE & 0 MB background RAM!
 // Features:
 //  - Authentic Windows 11 Clean Tabbed Interface (Dark / Light + Dark Titlebar)
+//  - Word Mode (.docx R/W, .rtf R/W, .odt R/W, .doc Read): Office formatting bar
+//  - Excel Mode (.xlsx R/W, .csv/.tsv R/W, .ods R/W, .xls Read): Virtual Grid,
+//    Formula Bar (SUM, AVERAGE, MIN, MAX, COUNT, IF, etc.) & Multi-Sheet Tabs
 //  - Automatic session restore for tabs and scratchpad drafts
 //  - Single-Instance Multi-Tab IPC (WM_COPYDATA) & Drag-and-Drop
 //  - 100-Step Multi-Level Undo/Redo, Fixed Ctrl+Backspace, Ctrl+Wheel Zoom
-//  - Floating Find & Replace Bar (Case-Sensitive + Regex + Match Counter)
-//  - Live Word / Character / Line & Selection Counter, Go To Line (Ctrl+G)
-//  - Always-on-Top Pin (Ctrl+T), Opacity (100/90/80%), Word Wrap (Alt+Z)
-//  - Pro Text Tools: F5 Timestamp, Checklists (Ctrl+L), Sort, Dedupe, Trim,
-//    Case, Greek -> Greeklish, SEO Slug, JSON Format/Minify, Quick Diff, Print
+//  - Floating Find & Replace Bar across Text, Word & Excel cells
 //  - Full Greek Encoding Auto-Detection (UTF-8, UTF-8 BOM, UTF-16, Win-1253)
 // ============================================================================
 
@@ -31,13 +30,13 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("NillyNote Pro")]
-[assembly: AssemblyDescription("Ultra-Light Native Windows 11 Pro Notepad — created by Nilly graphics (Nillygraphics · Sotiris Christos) — https://nillygraphics.com/")]
+[assembly: AssemblyDescription("Ultra-Light Notepad + Word & Excel Basics (TXT, DOCX, RTF, ODT, DOC, XLSX, XLS, ODS, CSV) — created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/")]
 [assembly: AssemblyCompany("Nilly graphics (Nillygraphics · Sotiris Christos) — https://nillygraphics.com/")]
 [assembly: AssemblyProduct("NillyNote Pro")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 Nilly graphics (Sotiris Christos) — https://nillygraphics.com/")]
 [assembly: AssemblyTrademark("Nilly graphics / Nillygraphics — Sotiris Christos")]
-[assembly: AssemblyVersion("1.1.5.0")]
-[assembly: AssemblyFileVersion("1.1.5.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace NillyNotePro
 {
@@ -216,10 +215,16 @@ namespace NillyNotePro
     internal sealed class NoteTab
     {
         public string Id;
+        public DocKind Kind;
         public string FilePath;
         public string Title;
         public string Content;
         public string SavedContent;
+        public string RtfContent;
+        public string SavedRtf;
+        public WorkbookData Workbook;
+        public int SheetCurRow;
+        public int SheetCurCol;
         public bool IsDirty;
         public int SelStart;
         public int SelLength;
@@ -232,6 +237,7 @@ namespace NillyNotePro
         public NoteTab()
         {
             Id = Guid.NewGuid().ToString("N").Substring(0, 10);
+            Kind = DocKind.Text;
             FilePath = null;
             Title = "Χωρίς τίτλο";
             Content = "";
@@ -246,6 +252,8 @@ namespace NillyNotePro
             get
             {
                 if (!string.IsNullOrEmpty(FilePath)) return Path.GetFileName(FilePath);
+                if (Kind == DocKind.Word) return string.IsNullOrEmpty(Title) ? "Έγγραφο Word" : Title;
+                if (Kind == DocKind.Sheet) return string.IsNullOrEmpty(Title) ? "Φύλλο Excel" : Title;
                 if (!string.IsNullOrEmpty(Content))
                 {
                     int nl = Content.IndexOfAny(new char[] { '\r', '\n' });
@@ -576,13 +584,16 @@ namespace NillyNotePro
                     }
                 }
 
-                // Colored file indicator dot (Amber active / Cyan inactive, matching NillyCode Pro)
-                Color dotCol = active ? Theme.Accent : (Theme.IsDark ? Color.FromArgb(102, 217, 239) : Color.FromArgb(14, 132, 168));
+                // Colored file indicator dot: Word Blue, Excel Green, or Nilly Amber/Cyan for Notes
+                NoteTab tab = Tabs[i];
+                Color dotCol;
+                if (tab.Kind == DocKind.Word) dotCol = Color.FromArgb(78, 161, 255);
+                else if (tab.Kind == DocKind.Sheet) dotCol = Color.FromArgb(59, 209, 111);
+                else dotCol = active ? Theme.Accent : (Theme.IsDark ? Color.FromArgb(102, 217, 239) : Color.FromArgb(14, 132, 168));
                 using (SolidBrush dbr = new SolidBrush(dotCol))
                     g.FillEllipse(dbr, r.Left + 10, r.Top + (r.Height - 6) / 2 + 1, 6, 6);
 
                 // Title text
-                NoteTab tab = Tabs[i];
                 string title = (tab.IsDirty ? "● " : "") + tab.DisplayTitle;
                 Rectangle txtRect = new Rectangle(r.Left + 21, r.Top + 4, r.Width - 47, r.Height - 6);
                 Color fg = active ? Theme.EditorFg : Theme.MutedFg;
@@ -792,6 +803,14 @@ namespace NillyNotePro
         }
     }
 
+    internal sealed class SheetGridView : DataGridView
+    {
+        public SheetGridView()
+        {
+            DoubleBuffered = true;
+        }
+    }
+
     internal sealed class MainForm : Form
     {
         private readonly string _appDataDir;
@@ -823,6 +842,8 @@ namespace NillyNotePro
         private ToolStripMenuItem _miRecent;
         private ToolStripMenuItem _miWordWrap;
         private ToolStripMenuItem _miPin;
+        private AkButton _btnQuickWord;
+        private AkButton _btnQuickExcel;
         private AkButton _btnQuickFind;
         private AkButton _btnQuickPin;
         private AkButton _btnQuickTheme;
@@ -840,9 +861,37 @@ namespace NillyNotePro
         private bool _findRegex = false;
         private bool _replaceVisible = false;
 
-        // Editor
+        // Editor (Text mode)
         private Panel _editorHost;
+        private Panel _textWrap;
         private NoteEditor _editor;
+
+        // Lazy Office Word mode controls (0 RAM until a Word doc is opened/created!)
+        private Panel _wordHost;
+        private Panel _wordBar;
+        private Panel _wordScrollBg;
+        private Panel _wordPaper;
+        private RichTextBox _rtfEditor;
+        private ComboBox _cmbWordFont;
+        private ComboBox _cmbWordSize;
+        private AkButton _btnWB, _btnWI, _btnWU, _btnWS, _btnWH1, _btnWH2, _btnWP, _btnWLeft, _btnWCenter, _btnWRight, _btnWBullet, _btnWColor, _btnWTable, _btnWPaper;
+        private bool _wordWhitePaper = false;
+        private bool _wordSyncingBar = false;
+
+        // Lazy Office Excel mode controls (0 RAM until a Sheet is opened/created!)
+        private Panel _sheetHost;
+        private Panel _sheetBar;
+        private Panel _formulaBar;
+        private Label _lblCellRef;
+        private Label _lblFx;
+        private TextBox _txtFormula;
+        private SheetGridView _grid;
+        private Panel _sheetTabBar;
+        private AkButton _btnSAddRow, _btnSDelRow, _btnSAddCol, _btnSDelCol, _btnSSum, _btnSSortAsc, _btnSSortDesc, _btnSFit, _btnSCsvText;
+        private bool _editingCell = false;
+        private int _editRow = -1, _editCol = -1;
+        private bool _syncingFormula = false;
+        private int _printSheetRow = 0;
 
         // Status bar
         private Panel _statusPanel;
@@ -940,10 +989,14 @@ namespace NillyNotePro
             _statusPanel.Controls.Add(_lblEnc);
             _statusPanel.Controls.Add(_lblBrand);
 
-            // 2. Editor Host (Fill)
+            // 2. Workspace Host (Fill) containing Text mode + lazy Word & Excel modes
             _editorHost = new Panel();
             _editorHost.Dock = DockStyle.Fill;
-            _editorHost.Padding = new Padding(14, 10, 6, 4);
+            _editorHost.Padding = new Padding(0);
+
+            _textWrap = new Panel();
+            _textWrap.Dock = DockStyle.Fill;
+            _textWrap.Padding = new Padding(14, 10, 6, 4);
 
             _editor = new NoteEditor();
             _editor.Dock = DockStyle.Fill;
@@ -954,7 +1007,8 @@ namespace NillyNotePro
             _editor.MouseUp += delegate { UpdateStatusBar(); };
             _editor.ZoomWheelDelta += delegate(int delta) { SetZoom(_zoomPercent + delta); };
             _editor.ContextMenuStrip = BuildEditorContextMenu();
-            _editorHost.Controls.Add(_editor);
+            _textWrap.Controls.Add(_editor);
+            _editorHost.Controls.Add(_textWrap);
 
             // 3. Inline Find & Replace Panel (Dock Top, hidden initially)
             BuildFindPanel();
@@ -972,7 +1026,7 @@ namespace NillyNotePro
 
             FlowLayoutPanel rightQuick = new FlowLayoutPanel();
             rightQuick.Dock = DockStyle.Right;
-            rightQuick.Width = 104;
+            rightQuick.Width = 256;
             rightQuick.FlowDirection = FlowDirection.RightToLeft;
             rightQuick.WrapContents = false;
             rightQuick.Padding = new Padding(0, 2, 6, 2);
@@ -980,9 +1034,13 @@ namespace NillyNotePro
             _btnQuickTheme = MakeMiniBtn(AkIcon.Sun, "Εναλλαγή Dark / Light", 28, delegate { _darkMode = !_darkMode; ApplyTheme(); });
             _btnQuickPin = MakeMiniBtn(AkIcon.Pin, "Καρφίτσωμα επάνω (Ctrl+T)", 28, delegate { TogglePin(); });
             _btnQuickFind = MakeMiniBtn(AkIcon.Search, "Εύρεση (Ctrl+F)", 28, delegate { OpenFindBar(false); });
+            _btnQuickExcel = MakeModeQuickBtn("Excel", "Νέο φύλλο Excel (.xlsx) — Ctrl+Shift+E", 68, delegate { CreateNewSheetTab(null, null, true); });
+            _btnQuickWord = MakeModeQuickBtn("Word", "Νέο έγγραφο Word (.docx) — Ctrl+Shift+W", 68, delegate { CreateNewWordTab(null, true); });
             rightQuick.Controls.Add(_btnQuickTheme);
             rightQuick.Controls.Add(_btnQuickPin);
             rightQuick.Controls.Add(_btnQuickFind);
+            rightQuick.Controls.Add(_btnQuickExcel);
+            rightQuick.Controls.Add(_btnQuickWord);
 
             _menuHost.Controls.Add(_menu);
             _menuHost.Controls.Add(rightQuick);
@@ -1046,11 +1104,30 @@ namespace NillyNotePro
             return b;
         }
 
+        private AkButton MakeModeQuickBtn(string text, string tip, int width, EventHandler onClick)
+        {
+            AkButton b = new AkButton();
+            b.Kind = AkKind.Secondary;
+            b.Icon = AkIcon.Plus;
+            b.Text = text;
+            b.Width = width;
+            b.Height = 23;
+            b.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+            b.Margin = new Padding(2, 1, 2, 0);
+            b.Click += onClick;
+            ToolTip tt = new ToolTip();
+            AkButton.SetHint(tt, b, tip);
+            return b;
+        }
+
         private void BuildMenus()
         {
             ToolStripMenuItem mFile = new ToolStripMenuItem("Αρχείο");
-            mFile.DropDownItems.Add(MkItem("Νέα καρτέλα", Keys.Control | Keys.N, delegate { CreateNewTab(null, "", true); }));
-            mFile.DropDownItems.Add(MkItem("Άνοιγμα...", Keys.Control | Keys.O, delegate { OpenFileDialogFlow(); }));
+            mFile.DropDownItems.Add(MkItem("Νέα σημείωση (TXT)", Keys.Control | Keys.N, delegate { CreateNewTab(null, "", true); }));
+            mFile.DropDownItems.Add(MkItem("Νέο έγγραφο Word (.docx)", Keys.Control | Keys.Shift | Keys.W, delegate { CreateNewWordTab(null, true); }));
+            mFile.DropDownItems.Add(MkItem("Νέο φύλλο Excel (.xlsx)", Keys.Control | Keys.Shift | Keys.E, delegate { CreateNewSheetTab(null, null, true); }));
+            mFile.DropDownItems.Add(new ToolStripSeparator());
+            mFile.DropDownItems.Add(MkItem("Άνοιγμα (TXT / Word / Excel)...", Keys.Control | Keys.O, delegate { OpenFileDialogFlow(); }));
             _miRecent = new ToolStripMenuItem("Πρόσφατα αρχεία");
             mFile.DropDownItems.Add(_miRecent);
             mFile.DropDownItems.Add(new ToolStripSeparator());
@@ -1075,10 +1152,10 @@ namespace NillyNotePro
             mEdit.DropDownItems.Add(MkItem("Αναίρεση (Undo)", Keys.Control | Keys.Z, delegate { DoUndo(); }));
             mEdit.DropDownItems.Add(MkItem("Επανάληψη (Redo)", Keys.Control | Keys.Y, delegate { DoRedo(); }));
             mEdit.DropDownItems.Add(new ToolStripSeparator());
-            mEdit.DropDownItems.Add(MkItem("Αποκοπή", Keys.Control | Keys.X, delegate { _editor.Cut(); }));
-            mEdit.DropDownItems.Add(MkItem("Αντιγραφή", Keys.Control | Keys.C, delegate { _editor.Copy(); }));
-            mEdit.DropDownItems.Add(MkItem("Επικόλληση", Keys.Control | Keys.V, delegate { PastePlainText(); }));
-            mEdit.DropDownItems.Add(MkItem("Επιλογή όλων", Keys.Control | Keys.A, delegate { _editor.SelectAll(); }));
+            mEdit.DropDownItems.Add(MkItem("Αποκοπή", Keys.Control | Keys.X, delegate { DoCutActive(); }));
+            mEdit.DropDownItems.Add(MkItem("Αντιγραφή", Keys.Control | Keys.C, delegate { DoCopyActive(); }));
+            mEdit.DropDownItems.Add(MkItem("Επικόλληση", Keys.Control | Keys.V, delegate { DoPasteActive(); }));
+            mEdit.DropDownItems.Add(MkItem("Επιλογή όλων", Keys.Control | Keys.A, delegate { DoSelectAllActive(); }));
             mEdit.DropDownItems.Add(new ToolStripSeparator());
             mEdit.DropDownItems.Add(MkItem("Εύρεση...", Keys.Control | Keys.F, delegate { OpenFindBar(false); }));
             mEdit.DropDownItems.Add(MkItem("Αντικατάσταση...", Keys.Control | Keys.H, delegate { OpenFindBar(true); }));
@@ -1275,8 +1352,9 @@ namespace NillyNotePro
 
             _btnQuickTheme.Icon = _darkMode ? AkIcon.Sun : AkIcon.Moon;
             _btnQuickPin.Active = _pinned;
-            foreach (AkButton b in new AkButton[] { _btnQuickFind, _btnQuickPin, _btnQuickTheme })
+            foreach (AkButton b in new AkButton[] { _btnQuickWord, _btnQuickExcel, _btnQuickFind, _btnQuickPin, _btnQuickTheme })
             {
+                if (b == null) continue;
                 b.Dark = _darkMode;
                 b.Invalidate();
             }
@@ -1289,6 +1367,7 @@ namespace NillyNotePro
             StyleFindToggles();
 
             _editorHost.BackColor = _theme.EditorBg;
+            _textWrap.BackColor = _theme.EditorBg;
             _editor.BackColor = _theme.EditorBg;
             _editor.ForeColor = _theme.EditorFg;
             if (_editor.IsHandleCreated) Native.SetDarkScrollbar(_editor.Handle, _darkMode);
@@ -1305,6 +1384,8 @@ namespace NillyNotePro
                 l.ForeColor = _theme.MutedFg;
             _lblBrand.ForeColor = _theme.Accent;
 
+            ApplyWordTheme();
+            ApplySheetTheme();
             ApplyEditorFont();
         }
 
@@ -1338,10 +1419,1049 @@ namespace NillyNotePro
             float sz = Math.Max(7f, Math.Min(48f, _baseFontSize * _zoomPercent / 100f));
             bool prevSwitch = _switching;
             _switching = true;
-            try { _editor.Font = new Font(_fontFamily, sz, FontStyle.Regular); }
+            try
+            {
+                _editor.Font = new Font(_fontFamily, sz, FontStyle.Regular);
+                if (_rtfEditor != null)
+                {
+                    try { _rtfEditor.ZoomFactor = Math.Max(0.6f, Math.Min(3.0f, _zoomPercent / 100f)); } catch { }
+                }
+            }
             catch { _editor.Font = new Font("Segoe UI", sz); }
             finally { _switching = prevSwitch; }
             _lblZoom.Text = _zoomPercent + "%";
+        }
+
+        // ====================================================================
+        // LAZY OFFICE-FRIENDLY WORD MODE (RichTextBox + Minimal Formatting Bar)
+        // ====================================================================
+        private void EnsureWordControls()
+        {
+            if (_wordHost != null) return;
+
+            _wordHost = new Panel();
+            _wordHost.Dock = DockStyle.Fill;
+            _wordHost.Visible = false;
+
+            _wordBar = new Panel();
+            _wordBar.Dock = DockStyle.Top;
+            _wordBar.Height = 36;
+            _wordBar.Padding = new Padding(8, 5, 8, 5);
+            _wordBar.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                using (Pen p = new Pen(_theme.Border))
+                    pe.Graphics.DrawLine(p, 0, _wordBar.Height - 1, _wordBar.Width, _wordBar.Height - 1);
+            };
+
+            FlowLayoutPanel wf = new FlowLayoutPanel();
+            wf.Dock = DockStyle.Fill;
+            wf.WrapContents = false;
+            wf.FlowDirection = FlowDirection.LeftToRight;
+
+            _cmbWordFont = new ComboBox();
+            _cmbWordFont.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbWordFont.Width = 118;
+            _cmbWordFont.Font = new Font("Segoe UI", 8.5f);
+            _cmbWordFont.Margin = new Padding(0, 1, 4, 0);
+            _cmbWordFont.Items.AddRange(new object[] { "Calibri", "Segoe UI", "Arial", "Times New Roman", "Georgia", "Verdana", "Consolas" });
+            _cmbWordFont.SelectedIndex = 0;
+            _cmbWordFont.SelectedIndexChanged += delegate
+            {
+                if (_wordSyncingBar || _rtfEditor == null) return;
+                ApplyWordFontOrSize(_cmbWordFont.SelectedItem as string, -1f);
+            };
+
+            _cmbWordSize = new ComboBox();
+            _cmbWordSize.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbWordSize.Width = 52;
+            _cmbWordSize.Font = new Font("Segoe UI", 8.5f);
+            _cmbWordSize.Margin = new Padding(0, 1, 6, 0);
+            _cmbWordSize.Items.AddRange(new object[] { "9", "10", "11", "12", "14", "16", "18", "20", "24", "28", "36" });
+            _cmbWordSize.SelectedIndex = 2; // 11pt
+            _cmbWordSize.SelectedIndexChanged += delegate
+            {
+                if (_wordSyncingBar || _rtfEditor == null) return;
+                float fz;
+                if (float.TryParse(_cmbWordSize.SelectedItem as string, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out fz))
+                    ApplyWordFontOrSize(null, fz);
+            };
+
+            _btnWB = MkBarBtn("B", "Έντονα (Ctrl+B)", 28, delegate { ToggleWordStyle(FontStyle.Bold); });
+            _btnWI = MkBarBtn("I", "Πλάγια (Ctrl+I)", 26, delegate { ToggleWordStyle(FontStyle.Italic); });
+            _btnWU = MkBarBtn("U", "Υπογράμμιση (Ctrl+U)", 28, delegate { ToggleWordStyle(FontStyle.Underline); });
+            _btnWS = MkBarBtn("S", "Διαγράμμιση", 26, delegate { ToggleWordStyle(FontStyle.Strikeout); });
+            _btnWH1 = MkBarBtn("H1", "Τίτλος 1 (18pt Bold)", 32, delegate { ApplyWordHeading(18f, true); });
+            _btnWH2 = MkBarBtn("H2", "Υπότιτλος (14pt Bold)", 32, delegate { ApplyWordHeading(14f, true); });
+            _btnWP = MkBarBtn("Κανονικό", "Κανονικό κείμενο (11pt)", 66, delegate { ApplyWordHeading(11f, false); });
+            _btnWLeft = MkBarBtn("Αρ.", "Στοίχιση Αριστερά", 34, delegate { SetWordAlign(HorizontalAlignment.Left); });
+            _btnWCenter = MkBarBtn("Κέν.", "Στοίχιση Κέντρο", 38, delegate { SetWordAlign(HorizontalAlignment.Center); });
+            _btnWRight = MkBarBtn("Δεξ.", "Στοίχιση Δεξιά", 38, delegate { SetWordAlign(HorizontalAlignment.Right); });
+            _btnWBullet = MkBarBtn("• Λίστα", "Λίστα με κουκκίδες", 58, delegate { ToggleWordBullet(); });
+            _btnWColor = MkBarBtn("Χρώμα", "Χρώμα κειμένου", 54, delegate { PickWordColor(); });
+            _btnWTable = MkBarBtn("Πίνακας", "Εισαγωγή απλού πίνακα 3×3", 62, delegate { InsertWordTable(); });
+            _btnWPaper = MkBarBtn("Χαρτί", "Εναλλαγή Λευκού / Σκούρου χαρτιού", 52, delegate
+            {
+                _wordWhitePaper = !_wordWhitePaper;
+                ApplyWordTheme();
+            });
+
+            wf.Controls.AddRange(new Control[] {
+                _cmbWordFont, _cmbWordSize,
+                _btnWB, _btnWI, _btnWU, _btnWS,
+                _btnWH1, _btnWH2, _btnWP,
+                _btnWLeft, _btnWCenter, _btnWRight,
+                _btnWBullet, _btnWColor, _btnWTable, _btnWPaper
+            });
+            _wordBar.Controls.Add(wf);
+
+            // Centered Office-style document page wrapper
+            _wordScrollBg = new Panel();
+            _wordScrollBg.Dock = DockStyle.Fill;
+            _wordScrollBg.Padding = new Padding(24, 14, 24, 10);
+
+            _wordPaper = new Panel();
+            _wordPaper.Dock = DockStyle.Fill;
+            _wordPaper.Padding = new Padding(28, 20, 22, 16);
+            _wordPaper.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                using (Pen p = new Pen(_theme.Border))
+                    pe.Graphics.DrawRectangle(p, 0, 0, _wordPaper.Width - 1, _wordPaper.Height - 1);
+            };
+
+            _rtfEditor = new RichTextBox();
+            _rtfEditor.Dock = DockStyle.Fill;
+            _rtfEditor.BorderStyle = BorderStyle.None;
+            _rtfEditor.AcceptsTab = true;
+            _rtfEditor.DetectUrls = true;
+            _rtfEditor.HideSelection = false;
+            _rtfEditor.WordWrap = true;
+            _rtfEditor.Font = new Font("Calibri", 11f);
+            _rtfEditor.TextChanged += OnWordTextChanged;
+            _rtfEditor.SelectionChanged += delegate { SyncWordToolbarFromSelection(); UpdateStatusBar(); };
+            _rtfEditor.LinkClicked += delegate(object s, LinkClickedEventArgs le)
+            {
+                try { Process.Start(new ProcessStartInfo(le.LinkText) { UseShellExecute = true }); } catch { }
+            };
+            _rtfEditor.KeyDown += delegate(object s, KeyEventArgs ke)
+            {
+                if (ke.Control && ke.KeyCode == Keys.B) { ke.SuppressKeyPress = true; ToggleWordStyle(FontStyle.Bold); }
+                else if (ke.Control && ke.KeyCode == Keys.I) { ke.SuppressKeyPress = true; ToggleWordStyle(FontStyle.Italic); }
+                else if (ke.Control && ke.KeyCode == Keys.U) { ke.SuppressKeyPress = true; ToggleWordStyle(FontStyle.Underline); }
+            };
+
+            ContextMenuStrip rCms = new ContextMenuStrip();
+            rCms.Items.Add("Αναίρεση (Ctrl+Z)", null, delegate { if (_rtfEditor.CanUndo) _rtfEditor.Undo(); });
+            rCms.Items.Add("Επανάληψη (Ctrl+Y)", null, delegate { if (_rtfEditor.CanRedo) _rtfEditor.Redo(); });
+            rCms.Items.Add(new ToolStripSeparator());
+            rCms.Items.Add("Αποκοπή", null, delegate { _rtfEditor.Cut(); });
+            rCms.Items.Add("Αντιγραφή", null, delegate { _rtfEditor.Copy(); });
+            rCms.Items.Add("Επικόλληση", null, delegate { _rtfEditor.Paste(); });
+            rCms.Items.Add("Επιλογή όλων", null, delegate { _rtfEditor.SelectAll(); });
+            rCms.Items.Add(new ToolStripSeparator());
+            rCms.Items.Add("Έντονα (Ctrl+B)", null, delegate { ToggleWordStyle(FontStyle.Bold); });
+            rCms.Items.Add("Πλάγια (Ctrl+I)", null, delegate { ToggleWordStyle(FontStyle.Italic); });
+            rCms.Items.Add("Υπογράμμιση (Ctrl+U)", null, delegate { ToggleWordStyle(FontStyle.Underline); });
+            _rtfEditor.ContextMenuStrip = rCms;
+
+            _wordPaper.Controls.Add(_rtfEditor);
+            _wordScrollBg.Controls.Add(_wordPaper);
+            _wordScrollBg.Resize += delegate { LayoutWordPaperMargins(); };
+
+            _wordHost.Controls.Add(_wordScrollBg);
+            _wordHost.Controls.Add(_wordBar);
+            _editorHost.Controls.Add(_wordHost);
+
+            LayoutWordPaperMargins();
+            ApplyWordTheme();
+        }
+
+        private void LayoutWordPaperMargins()
+        {
+            if (_wordScrollBg == null) return;
+            int w = _wordScrollBg.ClientSize.Width;
+            // Friendly centered A4-like width on wide screens, full-width on compact windows
+            int side = Math.Max(12, Math.Min(160, (w - 780) / 2));
+            _wordScrollBg.Padding = new Padding(side, 12, side, 10);
+        }
+
+        private AkButton MkBarBtn(string text, string tip, int width, EventHandler onClick)
+        {
+            AkButton b = new AkButton();
+            b.Kind = AkKind.Secondary;
+            b.Text = text;
+            b.Width = width;
+            b.Height = 24;
+            b.Font = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            b.Margin = new Padding(0, 1, 3, 0);
+            b.Click += onClick;
+            ToolTip tt = new ToolTip();
+            AkButton.SetHint(tt, b, tip);
+            return b;
+        }
+
+        private Color WordCanvasBg()
+        {
+            return (_wordWhitePaper || !_darkMode) ? Color.White : _theme.EditorBg;
+        }
+
+        private Color WordCanvasFg()
+        {
+            return (_wordWhitePaper || !_darkMode) ? Color.FromArgb(22, 24, 30) : _theme.EditorFg;
+        }
+
+        private void ApplyWordTheme()
+        {
+            if (_wordHost == null) return;
+            _wordHost.BackColor = _theme.StripBg;
+            _wordBar.BackColor = _theme.MenuBg;
+            _wordScrollBg.BackColor = _darkMode ? Color.FromArgb(22, 24, 26) : Color.FromArgb(234, 237, 242);
+
+            Color paperBg = WordCanvasBg();
+            Color paperFg = WordCanvasFg();
+            _wordPaper.BackColor = paperBg;
+            _rtfEditor.BackColor = paperBg;
+            _rtfEditor.ForeColor = paperFg;
+            _wordPaper.Invalidate();
+
+            _cmbWordFont.BackColor = _theme.InputBg; _cmbWordFont.ForeColor = _theme.EditorFg;
+            _cmbWordSize.BackColor = _theme.InputBg; _cmbWordSize.ForeColor = _theme.EditorFg;
+            _btnWPaper.Active = _wordWhitePaper;
+            StyleFindButtonsRecursive(_wordBar);
+
+            if (_rtfEditor.ContextMenuStrip != null)
+            {
+                _rtfEditor.ContextMenuStrip.BackColor = _theme.MenuBg;
+                _rtfEditor.ContextMenuStrip.ForeColor = _theme.EditorFg;
+                _rtfEditor.ContextMenuStrip.Renderer = new Win11MenuRenderer(_theme);
+            }
+            if (_rtfEditor.IsHandleCreated) Native.SetDarkScrollbar(_rtfEditor.Handle, _darkMode && !_wordWhitePaper);
+            if (!_switching && _rtfEditor.TextLength > 0)
+            {
+                bool prev = _switching;
+                _switching = true;
+                try { WordEngine.AdaptBlackTextForDarkTheme(_rtfEditor, paperFg); }
+                finally { _switching = prev; }
+            }
+            _wordBar.Invalidate();
+        }
+
+        private void OnWordTextChanged(object sender, EventArgs e)
+        {
+            if (_switching) return;
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Word) return;
+            t.IsDirty = true;
+            _sessionDirty = true;
+            _tabBar.Invalidate();
+            UpdateWindowTitle();
+            UpdateStatusBar();
+            if (_findPanel.Visible) UpdateFindCount();
+        }
+
+        private void SyncWordToolbarFromSelection()
+        {
+            if (_rtfEditor == null || _wordBar == null) return;
+            _wordSyncingBar = true;
+            try
+            {
+                Font f = _rtfEditor.SelectionFont;
+                _btnWB.Active = (f != null && f.Bold); _btnWB.Invalidate();
+                _btnWI.Active = (f != null && f.Italic); _btnWI.Invalidate();
+                _btnWU.Active = (f != null && f.Underline); _btnWU.Invalidate();
+                _btnWS.Active = (f != null && f.Strikeout); _btnWS.Invalidate();
+                _btnWBullet.Active = _rtfEditor.SelectionBullet; _btnWBullet.Invalidate();
+                HorizontalAlignment al = _rtfEditor.SelectionAlignment;
+                _btnWLeft.Active = (al == HorizontalAlignment.Left); _btnWLeft.Invalidate();
+                _btnWCenter.Active = (al == HorizontalAlignment.Center); _btnWCenter.Invalidate();
+                _btnWRight.Active = (al == HorizontalAlignment.Right); _btnWRight.Invalidate();
+                if (f != null)
+                {
+                    int fi = _cmbWordFont.FindStringExact(f.FontFamily.Name);
+                    if (fi >= 0) _cmbWordFont.SelectedIndex = fi;
+                    string szStr = ((int)Math.Round(f.Size)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    int si = _cmbWordSize.FindStringExact(szStr);
+                    if (si >= 0) _cmbWordSize.SelectedIndex = si;
+                }
+            }
+            catch { }
+            finally { _wordSyncingBar = false; }
+        }
+
+        private void ToggleWordStyle(FontStyle flag)
+        {
+            if (_rtfEditor == null) return;
+            Font cur = _rtfEditor.SelectionFont ?? _rtfEditor.Font;
+            FontStyle next = ((cur.Style & flag) != 0) ? (cur.Style & ~flag) : (cur.Style | flag);
+            try { _rtfEditor.SelectionFont = new Font(cur.FontFamily, cur.Size, next); } catch { }
+            SyncWordToolbarFromSelection();
+            MarkActiveWordDirty();
+            _rtfEditor.Focus();
+        }
+
+        private void ApplyWordFontOrSize(string family, float size)
+        {
+            if (_rtfEditor == null) return;
+            Font cur = _rtfEditor.SelectionFont ?? _rtfEditor.Font;
+            string fn = string.IsNullOrEmpty(family) ? cur.FontFamily.Name : family;
+            float fz = size > 0 ? size : cur.Size;
+            try { _rtfEditor.SelectionFont = new Font(fn, fz, cur.Style); } catch { }
+            MarkActiveWordDirty();
+            _rtfEditor.Focus();
+        }
+
+        private void ApplyWordHeading(float size, bool bold)
+        {
+            if (_rtfEditor == null) return;
+            Font cur = _rtfEditor.SelectionFont ?? _rtfEditor.Font;
+            FontStyle fs = bold ? FontStyle.Bold : FontStyle.Regular;
+            try { _rtfEditor.SelectionFont = new Font(cur.FontFamily, size, fs); } catch { }
+            SyncWordToolbarFromSelection();
+            MarkActiveWordDirty();
+            _rtfEditor.Focus();
+        }
+
+        private void SetWordAlign(HorizontalAlignment align)
+        {
+            if (_rtfEditor == null) return;
+            _rtfEditor.SelectionAlignment = align;
+            SyncWordToolbarFromSelection();
+            MarkActiveWordDirty();
+            _rtfEditor.Focus();
+        }
+
+        private void ToggleWordBullet()
+        {
+            if (_rtfEditor == null) return;
+            _rtfEditor.SelectionBullet = !_rtfEditor.SelectionBullet;
+            _rtfEditor.BulletIndent = 14;
+            SyncWordToolbarFromSelection();
+            MarkActiveWordDirty();
+            _rtfEditor.Focus();
+        }
+
+        private void PickWordColor()
+        {
+            if (_rtfEditor == null) return;
+            using (ColorDialog cd = new ColorDialog())
+            {
+                cd.FullOpen = true;
+                cd.Color = _rtfEditor.SelectionColor;
+                if (cd.ShowDialog(this) == DialogResult.OK)
+                {
+                    _rtfEditor.SelectionColor = cd.Color;
+                    MarkActiveWordDirty();
+                }
+            }
+            _rtfEditor.Focus();
+        }
+
+        private void InsertWordTable()
+        {
+            if (_rtfEditor == null) return;
+            string tbl = "\r\nΣτήλη 1\t│  Στήλη 2\t│  Στήλη 3\r\n" +
+                         "────────\t│  ────────\t│  ────────\r\n" +
+                         "Τιμή 1\t│  Τιμή 2\t│  Τιμή 3\r\n" +
+                         "Τιμή 4\t│  Τιμή 5\t│  Τιμή 6\r\n";
+            _rtfEditor.SelectedText = tbl;
+            MarkActiveWordDirty();
+            _rtfEditor.Focus();
+        }
+
+        private void MarkActiveWordDirty()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Word) return;
+            t.IsDirty = true;
+            _sessionDirty = true;
+            _tabBar.Invalidate();
+            UpdateWindowTitle();
+        }
+
+        // ====================================================================
+        // LAZY OFFICE-FRIENDLY EXCEL MODE (Virtual Grid + Formula Bar + Sheets)
+        // ====================================================================
+        private void EnsureSheetControls()
+        {
+            if (_sheetHost != null) return;
+
+            _sheetHost = new Panel();
+            _sheetHost.Dock = DockStyle.Fill;
+            _sheetHost.Visible = false;
+
+            // 1. Compact Excel Action Bar
+            _sheetBar = new Panel();
+            _sheetBar.Dock = DockStyle.Top;
+            _sheetBar.Height = 34;
+            _sheetBar.Padding = new Padding(8, 4, 8, 4);
+            _sheetBar.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                using (Pen p = new Pen(_theme.Border))
+                    pe.Graphics.DrawLine(p, 0, _sheetBar.Height - 1, _sheetBar.Width, _sheetBar.Height - 1);
+            };
+
+            FlowLayoutPanel sf = new FlowLayoutPanel();
+            sf.Dock = DockStyle.Fill;
+            sf.WrapContents = false;
+
+            _btnSAddRow = MkBarBtn("+ Γραμμή", "Εισαγωγή γραμμής", 72, delegate { SheetModifyStructure("add_row"); });
+            _btnSDelRow = MkBarBtn("− Γραμμή", "Διαγραφή επιλεγμένης γραμμής", 72, delegate { SheetModifyStructure("del_row"); });
+            _btnSAddCol = MkBarBtn("+ Στήλη", "Εισαγωγή στήλης", 66, delegate { SheetModifyStructure("add_col"); });
+            _btnSDelCol = MkBarBtn("− Στήλη", "Διαγραφή επιλεγμένης στήλης", 66, delegate { SheetModifyStructure("del_col"); });
+            _btnSSum = MkBarBtn("Σ AutoSum", "Αυτόματο άθροισμα =SUM(...)", 80, delegate { SheetAutoSum(); });
+            _btnSSum.Kind = AkKind.AccentOutline;
+            _btnSSortAsc = MkBarBtn("Α→Ω", "Ταξινόμηση στήλης (Αύξουσα)", 44, delegate { SheetSortByCurrentCol(true); });
+            _btnSSortDesc = MkBarBtn("Ω→Α", "Ταξινόμηση στήλης (Φθίνουσα)", 44, delegate { SheetSortByCurrentCol(false); });
+            _btnSFit = MkBarBtn("Πλάτος", "Αυτόματη προσαρμογή πλάτους στηλών", 58, delegate { SheetAutoFitColumns(); });
+            _btnSCsvText = MkBarBtn("Ως Κείμενο", "Άνοιγμα CSV/TSV ως απλό κείμενο", 78, delegate { OpenActiveSheetAsText(); });
+
+            sf.Controls.AddRange(new Control[] {
+                _btnSAddRow, _btnSDelRow, _btnSAddCol, _btnSDelCol,
+                _btnSSum, _btnSSortAsc, _btnSSortDesc, _btnSFit, _btnSCsvText
+            });
+            _sheetBar.Controls.Add(sf);
+
+            // 2. Classic Excel Formula Bar: [ A1 ]  fx  [ =SUM(B2:B10) ]
+            _formulaBar = new Panel();
+            _formulaBar.Dock = DockStyle.Top;
+            _formulaBar.Height = 29;
+            _formulaBar.Padding = new Padding(8, 3, 8, 3);
+            _formulaBar.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                using (Pen p = new Pen(_theme.Border))
+                    pe.Graphics.DrawLine(p, 0, _formulaBar.Height - 1, _formulaBar.Width, _formulaBar.Height - 1);
+            };
+
+            _lblCellRef = new Label();
+            _lblCellRef.Dock = DockStyle.Left;
+            _lblCellRef.Width = 58;
+            _lblCellRef.TextAlign = ContentAlignment.MiddleCenter;
+            _lblCellRef.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
+            _lblCellRef.Text = "A1";
+
+            _lblFx = new Label();
+            _lblFx.Dock = DockStyle.Left;
+            _lblFx.Width = 28;
+            _lblFx.TextAlign = ContentAlignment.MiddleCenter;
+            _lblFx.Font = new Font("Georgia", 9.5f, FontStyle.Italic);
+            _lblFx.Text = "fx";
+
+            _txtFormula = new TextBox();
+            _txtFormula.Dock = DockStyle.Fill;
+            _txtFormula.BorderStyle = BorderStyle.FixedSingle;
+            _txtFormula.Font = new Font("Consolas", 9.5f);
+            _txtFormula.KeyDown += delegate(object s, KeyEventArgs ke)
+            {
+                if (ke.KeyCode == Keys.Enter)
+                {
+                    ke.SuppressKeyPress = true;
+                    CommitFormulaBar(true);
+                }
+                else if (ke.KeyCode == Keys.Escape)
+                {
+                    ke.SuppressKeyPress = true;
+                    SyncFormulaBarFromCurrentCell();
+                    _grid.Focus();
+                }
+            };
+
+            _formulaBar.Controls.Add(_txtFormula);
+            _formulaBar.Controls.Add(_lblFx);
+            _formulaBar.Controls.Add(_lblCellRef);
+
+            // 3. Bottom Multi-Sheet Tabs Bar
+            _sheetTabBar = new Panel();
+            _sheetTabBar.Dock = DockStyle.Bottom;
+            _sheetTabBar.Height = 29;
+            _sheetTabBar.Padding = new Padding(8, 3, 8, 3);
+            _sheetTabBar.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                using (Pen p = new Pen(_theme.Border))
+                    pe.Graphics.DrawLine(p, 0, 0, _sheetTabBar.Width, 0);
+            };
+
+            // 4. Ultra-light Virtual DataGridView (zero bloat even on 10,000+ rows!)
+            _grid = new SheetGridView();
+            _grid.Dock = DockStyle.Fill;
+            _grid.VirtualMode = true;
+            _grid.AllowUserToAddRows = false;
+            _grid.AllowUserToDeleteRows = false;
+            _grid.AllowUserToOrderColumns = false;
+            _grid.EnableHeadersVisualStyles = false;
+            _grid.BorderStyle = BorderStyle.None;
+            _grid.RowHeadersWidth = 48;
+            _grid.ColumnHeadersHeight = 25;
+            _grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            _grid.RowTemplate.Height = 23;
+            _grid.Font = new Font("Segoe UI", 9.2f);
+            _grid.SelectionMode = DataGridViewSelectionMode.CellSelect;
+            _grid.MultiSelect = true;
+            _grid.ClipboardCopyMode = DataGridViewClipboardCopyMode.Disable; // Custom clean TSV copy/paste!
+
+            _grid.CellValueNeeded += delegate(object s, DataGridViewCellValueEventArgs e)
+            {
+                NoteTab t = ActiveTab;
+                if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null) { e.Value = ""; return; }
+                SheetData sh = t.Workbook.ActiveSheet;
+                if (_editingCell && e.RowIndex == _editRow && e.ColumnIndex == _editCol)
+                    e.Value = sh.GetRaw(e.RowIndex, e.ColumnIndex);
+                else
+                    e.Value = sh.GetDisplayOrRaw(e.RowIndex, e.ColumnIndex);
+            };
+            _grid.CellBeginEdit += delegate(object s, DataGridViewCellCancelEventArgs e)
+            {
+                _editingCell = true;
+                _editRow = e.RowIndex;
+                _editCol = e.ColumnIndex;
+            };
+            _grid.CellEndEdit += delegate(object s, DataGridViewCellEventArgs e)
+            {
+                _editingCell = false;
+                _editRow = -1; _editCol = -1;
+                _grid.Invalidate();
+                SyncFormulaBarFromCurrentCell();
+                UpdateStatusBar();
+            };
+            _grid.CellValuePushed += delegate(object s, DataGridViewCellValueEventArgs e)
+            {
+                NoteTab t = ActiveTab;
+                if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null) return;
+                string val = e.Value == null ? "" : Convert.ToString(e.Value, System.Globalization.CultureInfo.InvariantCulture);
+                SheetData sh = t.Workbook.ActiveSheet;
+                if (sh.GetRaw(e.RowIndex, e.ColumnIndex) == val) return;
+                sh.SetRaw(e.RowIndex, e.ColumnIndex, val);
+                FormulaEngine.RecalculateWorkbook(t.Workbook);
+                MarkActiveSheetDirty();
+                _grid.Invalidate();
+                SyncFormulaBarFromCurrentCell();
+                UpdateStatusBar();
+            };
+            _grid.RowPostPaint += delegate(object s, DataGridViewRowPostPaintEventArgs e)
+            {
+                string rowIdxStr = (e.RowIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                Rectangle hb = new Rectangle(e.RowBounds.Left, e.RowBounds.Top, _grid.RowHeadersWidth - 2, e.RowBounds.Height);
+                TextRenderer.DrawText(e.Graphics, rowIdxStr, _grid.Font, hb, _theme.MutedFg,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            };
+            _grid.CurrentCellChanged += delegate
+            {
+                if (_switching) return;
+                NoteTab t = ActiveTab;
+                if (t != null && t.Kind == DocKind.Sheet && _grid.CurrentCell != null)
+                {
+                    t.SheetCurRow = _grid.CurrentCell.RowIndex;
+                    t.SheetCurCol = _grid.CurrentCell.ColumnIndex;
+                }
+                SyncFormulaBarFromCurrentCell();
+                UpdateStatusBar();
+            };
+            _grid.SelectionChanged += delegate { if (!_switching) UpdateStatusBar(); };
+            _grid.KeyDown += delegate(object s, KeyEventArgs ke)
+            {
+                if (ke.KeyCode == Keys.Delete && !_grid.IsCurrentCellInEditMode)
+                {
+                    ke.Handled = true;
+                    SheetClearSelection();
+                }
+                else if (ke.Control && ke.KeyCode == Keys.C && !_grid.IsCurrentCellInEditMode)
+                {
+                    ke.Handled = true;
+                    SheetCopySelection();
+                }
+                else if (ke.Control && ke.KeyCode == Keys.V && !_grid.IsCurrentCellInEditMode)
+                {
+                    ke.Handled = true;
+                    SheetPasteAtCurrent();
+                }
+            };
+
+            ContextMenuStrip gCms = new ContextMenuStrip();
+            gCms.Items.Add("Αντιγραφή κελιών (Ctrl+C)", null, delegate { SheetCopySelection(); });
+            gCms.Items.Add("Επικόλληση (Ctrl+V)", null, delegate { SheetPasteAtCurrent(); });
+            gCms.Items.Add("Καθαρισμός κελιών (Del)", null, delegate { SheetClearSelection(); });
+            gCms.Items.Add(new ToolStripSeparator());
+            gCms.Items.Add("Εισαγωγή γραμμής", null, delegate { SheetModifyStructure("add_row"); });
+            gCms.Items.Add("Διαγραφή γραμμής", null, delegate { SheetModifyStructure("del_row"); });
+            gCms.Items.Add("Εισαγωγή στήλης", null, delegate { SheetModifyStructure("add_col"); });
+            gCms.Items.Add("Διαγραφή στήλης", null, delegate { SheetModifyStructure("del_col"); });
+            gCms.Items.Add(new ToolStripSeparator());
+            gCms.Items.Add("Σ AutoSum (=SUM)", null, delegate { SheetAutoSum(); });
+            _grid.ContextMenuStrip = gCms;
+
+            _sheetHost.Controls.Add(_grid);
+            _sheetHost.Controls.Add(_sheetTabBar);
+            _sheetHost.Controls.Add(_formulaBar);
+            _sheetHost.Controls.Add(_sheetBar);
+            _editorHost.Controls.Add(_sheetHost);
+
+            ApplySheetTheme();
+        }
+
+        private void ApplySheetTheme()
+        {
+            if (_sheetHost == null) return;
+            _sheetHost.BackColor = _theme.EditorBg;
+            _sheetBar.BackColor = _theme.MenuBg;
+            _formulaBar.BackColor = _theme.StatusBg;
+            _sheetTabBar.BackColor = _theme.StripBg;
+            _lblCellRef.ForeColor = _theme.Accent;
+            _lblFx.ForeColor = _theme.MutedFg;
+            _txtFormula.BackColor = _theme.InputBg;
+            _txtFormula.ForeColor = _theme.EditorFg;
+            StyleFindButtonsRecursive(_sheetBar);
+            StyleFindButtonsRecursive(_sheetTabBar);
+
+            Color hdrBg = _darkMode ? Color.FromArgb(36, 39, 43) : Color.FromArgb(240, 243, 248);
+            Color hdrFg = _darkMode ? Color.FromArgb(190, 198, 210) : Color.FromArgb(45, 55, 70);
+            Color gridLine = _darkMode ? Color.FromArgb(48, 52, 58) : Color.FromArgb(218, 224, 232);
+            Color selBg = _darkMode ? Color.FromArgb(62, 46, 26) : Color.FromArgb(255, 238, 212);
+            Color selFg = _darkMode ? Color.FromArgb(255, 222, 173) : Color.FromArgb(24, 28, 34);
+
+            _grid.BackgroundColor = _theme.EditorBg;
+            _grid.GridColor = gridLine;
+            _grid.DefaultCellStyle.BackColor = _theme.EditorBg;
+            _grid.DefaultCellStyle.ForeColor = _theme.EditorFg;
+            _grid.DefaultCellStyle.SelectionBackColor = selBg;
+            _grid.DefaultCellStyle.SelectionForeColor = selFg;
+            _grid.ColumnHeadersDefaultCellStyle.BackColor = hdrBg;
+            _grid.ColumnHeadersDefaultCellStyle.ForeColor = hdrFg;
+            _grid.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _grid.RowHeadersDefaultCellStyle.BackColor = hdrBg;
+            _grid.RowHeadersDefaultCellStyle.ForeColor = hdrFg;
+            _grid.RowHeadersDefaultCellStyle.SelectionBackColor = _darkMode ? Color.FromArgb(52, 56, 62) : Color.FromArgb(224, 230, 240);
+            _grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+            _grid.RowHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+
+            if (_grid.ContextMenuStrip != null)
+            {
+                _grid.ContextMenuStrip.BackColor = _theme.MenuBg;
+                _grid.ContextMenuStrip.ForeColor = _theme.EditorFg;
+                _grid.ContextMenuStrip.Renderer = new Win11MenuRenderer(_theme);
+            }
+            if (_grid.IsHandleCreated) Native.SetDarkScrollbar(_grid.Handle, _darkMode);
+            _sheetBar.Invalidate();
+            _formulaBar.Invalidate();
+            _sheetTabBar.Invalidate();
+            _grid.Invalidate();
+        }
+
+        private void BindActiveSheetToGrid()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet) return;
+            EnsureSheetControls();
+            if (t.Workbook == null) t.Workbook = WorkbookData.CreateEmpty();
+            SheetData sh = t.Workbook.ActiveSheet;
+            sh.RecalculateBounds();
+
+            int wantCols = Math.Max(16, Math.Min(256, sh.MaxCol + 6));
+            int wantRows = Math.Max(60, sh.MaxRow + 25);
+
+            bool prev = _switching;
+            _switching = true;
+            try
+            {
+                _grid.RowCount = 0;
+                if (_grid.ColumnCount != wantCols)
+                {
+                    _grid.Columns.Clear();
+                    for (int c = 0; c < wantCols; c++)
+                    {
+                        DataGridViewTextBoxColumn col = new DataGridViewTextBoxColumn();
+                        col.HeaderText = OfficeFormat.ColIndexToName(c);
+                        col.SortMode = DataGridViewColumnSortMode.NotSortable;
+                        col.Width = 104;
+                        _grid.Columns.Add(col);
+                    }
+                }
+                _grid.RowCount = wantRows;
+
+                int r = Math.Max(0, Math.Min(wantRows - 1, t.SheetCurRow));
+                int ci = Math.Max(0, Math.Min(wantCols - 1, t.SheetCurCol));
+                if (wantRows > 0 && wantCols > 0)
+                    _grid.CurrentCell = _grid[ci, r];
+
+                string ext = string.IsNullOrEmpty(t.FilePath) ? "" : Path.GetExtension(t.FilePath).ToLowerInvariant();
+                _btnSCsvText.Visible = (ext == ".csv" || ext == ".tsv");
+            }
+            finally { _switching = prev; }
+
+            RebuildSheetTabs();
+            if (sh.MaxCol > 0 && sh.MaxRow > 0) SheetAutoFitColumns();
+            SyncFormulaBarFromCurrentCell();
+            _grid.Invalidate();
+        }
+
+        private void RebuildSheetTabs()
+        {
+            if (_sheetTabBar == null) return;
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null) return;
+
+            _sheetTabBar.SuspendLayout();
+            try
+            {
+                _sheetTabBar.Controls.Clear();
+                FlowLayoutPanel fl = new FlowLayoutPanel();
+                fl.Dock = DockStyle.Fill;
+                fl.WrapContents = false;
+
+                for (int i = 0; i < t.Workbook.Sheets.Count; i++)
+                {
+                    int idx = i;
+                    SheetData sh = t.Workbook.Sheets[i];
+                    AkButton btn = new AkButton();
+                    btn.Kind = AkKind.Tab;
+                    btn.Dark = _darkMode;
+                    btn.Active = (i == t.Workbook.ActiveSheetIndex);
+                    btn.Text = sh.Name;
+                    btn.Height = 22;
+                    btn.Width = Math.Max(68, Math.Min(140, TextRenderer.MeasureText(sh.Name, Font).Width + 24));
+                    btn.Font = new Font("Segoe UI", 8.4f, btn.Active ? FontStyle.Bold : FontStyle.Regular);
+                    btn.Margin = new Padding(0, 0, 4, 0);
+                    btn.Click += delegate
+                    {
+                        t.Workbook.ActiveSheetIndex = idx;
+                        t.SheetCurRow = 0; t.SheetCurCol = 0;
+                        BindActiveSheetToGrid();
+                        UpdateStatusBar();
+                    };
+                    btn.MouseUp += delegate(object s, MouseEventArgs me)
+                    {
+                        if (me.Button != MouseButtons.Right) return;
+                        ContextMenuStrip sc = new ContextMenuStrip();
+                        sc.Renderer = new Win11MenuRenderer(_theme);
+                        sc.Items.Add("Μετονομασία φύλλου...", null, delegate { RenameSheetDialog(idx); });
+                        if (t.Workbook.Sheets.Count > 1)
+                        {
+                            sc.Items.Add("Διαγραφή φύλλου", null, delegate
+                            {
+                                t.Workbook.Sheets.RemoveAt(idx);
+                                if (t.Workbook.ActiveSheetIndex >= t.Workbook.Sheets.Count)
+                                    t.Workbook.ActiveSheetIndex = t.Workbook.Sheets.Count - 1;
+                                MarkActiveSheetDirty();
+                                BindActiveSheetToGrid();
+                            });
+                        }
+                        sc.Show(btn, me.Location);
+                    };
+                    fl.Controls.Add(btn);
+                }
+
+                AkButton addBtn = new AkButton();
+                addBtn.Kind = AkKind.Ghost;
+                addBtn.Icon = AkIcon.Plus;
+                addBtn.Dark = _darkMode;
+                addBtn.Text = "";
+                addBtn.Width = 24;
+                addBtn.Height = 22;
+                addBtn.Margin = new Padding(2, 0, 0, 0);
+                ToolTip tt = new ToolTip();
+                AkButton.SetHint(tt, addBtn, "Προσθήκη νέου φύλλου");
+                addBtn.Click += delegate
+                {
+                    int num = t.Workbook.Sheets.Count + 1;
+                    string name = "Φύλλο " + num;
+                    while (t.Workbook.FindSheet(name) != null) name = "Φύλλο " + (++num);
+                    t.Workbook.Sheets.Add(new SheetData(name));
+                    t.Workbook.ActiveSheetIndex = t.Workbook.Sheets.Count - 1;
+                    t.SheetCurRow = 0; t.SheetCurCol = 0;
+                    MarkActiveSheetDirty();
+                    BindActiveSheetToGrid();
+                };
+                fl.Controls.Add(addBtn);
+                _sheetTabBar.Controls.Add(fl);
+            }
+            finally { _sheetTabBar.ResumeLayout(); }
+        }
+
+        private void RenameSheetDialog(int sheetIdx)
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || t.Workbook == null || sheetIdx < 0 || sheetIdx >= t.Workbook.Sheets.Count) return;
+            using (Form dlg = new Form())
+            {
+                dlg.Text = "Μετονομασία φύλλου";
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.MaximizeBox = false; dlg.MinimizeBox = false;
+                dlg.ClientSize = new Size(280, 96);
+                dlg.BackColor = _theme.MenuBg; dlg.ForeColor = _theme.EditorFg;
+                Native.SetDarkTitlebar(dlg.Handle, _darkMode);
+
+                Label lbl = new Label { Text = "Όνομα φύλλου:", Left = 14, Top = 12, Width = 140, ForeColor = _theme.EditorFg };
+                TextBox tb = new TextBox { Left = 14, Top = 36, Width = 165, BackColor = _theme.InputBg, ForeColor = _theme.EditorFg, BorderStyle = BorderStyle.FixedSingle, Text = t.Workbook.Sheets[sheetIdx].Name };
+                tb.SelectAll();
+                Button ok = new Button { Text = "OK", Left = 188, Top = 34, Width = 76, Height = 26, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = _theme.Accent, ForeColor = Color.FromArgb(14, 18, 24) };
+                ok.FlatAppearance.BorderSize = 0;
+                dlg.AcceptButton = ok;
+                dlg.Controls.AddRange(new Control[] { lbl, tb, ok });
+                if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(tb.Text))
+                {
+                    t.Workbook.Sheets[sheetIdx].Name = tb.Text.Trim();
+                    MarkActiveSheetDirty();
+                    RebuildSheetTabs();
+                }
+            }
+        }
+
+        private void SyncFormulaBarFromCurrentCell()
+        {
+            if (_grid == null || _txtFormula == null) return;
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null || _grid.CurrentCell == null) return;
+            int r = _grid.CurrentCell.RowIndex;
+            int c = _grid.CurrentCell.ColumnIndex;
+            _syncingFormula = true;
+            try
+            {
+                _lblCellRef.Text = OfficeFormat.ColIndexToName(c) + (r + 1);
+                _txtFormula.Text = t.Workbook.ActiveSheet.GetRaw(r, c);
+            }
+            finally { _syncingFormula = false; }
+        }
+
+        private void CommitFormulaBar(bool moveDown)
+        {
+            if (_syncingFormula || _grid == null || _grid.CurrentCell == null) return;
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null) return;
+            int r = _grid.CurrentCell.RowIndex;
+            int c = _grid.CurrentCell.ColumnIndex;
+            t.Workbook.ActiveSheet.SetRaw(r, c, _txtFormula.Text ?? "");
+            FormulaEngine.RecalculateWorkbook(t.Workbook);
+            MarkActiveSheetDirty();
+            _grid.Invalidate();
+            if (moveDown && r + 1 < _grid.RowCount)
+                _grid.CurrentCell = _grid[c, r + 1];
+            SyncFormulaBarFromCurrentCell();
+            UpdateStatusBar();
+            _grid.Focus();
+        }
+
+        private void SheetModifyStructure(string action)
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null || _grid == null) return;
+            int r = _grid.CurrentCell != null ? _grid.CurrentCell.RowIndex : 0;
+            int c = _grid.CurrentCell != null ? _grid.CurrentCell.ColumnIndex : 0;
+            SheetData sh = t.Workbook.ActiveSheet;
+            if (action == "add_row") sh.InsertRow(r);
+            else if (action == "del_row") sh.DeleteRow(r);
+            else if (action == "add_col") sh.InsertCol(c);
+            else if (action == "del_col") sh.DeleteCol(c);
+            FormulaEngine.RecalculateWorkbook(t.Workbook);
+            MarkActiveSheetDirty();
+            BindActiveSheetToGrid();
+            UpdateStatusBar();
+        }
+
+        private void SheetAutoSum()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null || _grid == null || _grid.CurrentCell == null) return;
+            SheetData sh = t.Workbook.ActiveSheet;
+            int r = _grid.CurrentCell.RowIndex;
+            int c = _grid.CurrentCell.ColumnIndex;
+            double dummy;
+
+            // Scan upwards for contiguous numeric cells first, else leftwards
+            int top = r - 1;
+            while (top >= 0 && OfficeFormat.TryParseNumber(sh.GetDisplayOrRaw(top, c), out dummy)) top--;
+            top++;
+
+            string formula;
+            if (top < r)
+            {
+                string colName = OfficeFormat.ColIndexToName(c);
+                formula = "=SUM(" + colName + (top + 1) + ":" + colName + r + ")";
+            }
+            else
+            {
+                int left = c - 1;
+                while (left >= 0 && OfficeFormat.TryParseNumber(sh.GetDisplayOrRaw(r, left), out dummy)) left--;
+                left++;
+                if (left < c)
+                    formula = "=SUM(" + OfficeFormat.ColIndexToName(left) + (r + 1) + ":" + OfficeFormat.ColIndexToName(c - 1) + (r + 1) + ")";
+                else
+                    formula = "=SUM(A1:A10)";
+            }
+
+            sh.SetRaw(r, c, formula);
+            FormulaEngine.RecalculateWorkbook(t.Workbook);
+            MarkActiveSheetDirty();
+            _grid.Invalidate();
+            SyncFormulaBarFromCurrentCell();
+            UpdateStatusBar();
+        }
+
+        private void SheetSortByCurrentCol(bool asc)
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null || _grid == null) return;
+            int c = _grid.CurrentCell != null ? _grid.CurrentCell.ColumnIndex : 0;
+            SheetData sh = t.Workbook.ActiveSheet;
+            // Treat Row 1 as header if it contains non-numeric text while Row 2 has data
+            double d0;
+            bool hasHeader = sh.MaxRow > 1 && !string.IsNullOrWhiteSpace(sh.GetDisplayOrRaw(0, c)) && !OfficeFormat.TryParseNumber(sh.GetDisplayOrRaw(0, c), out d0);
+            sh.SortByColumn(c, asc, hasHeader);
+            FormulaEngine.RecalculateWorkbook(t.Workbook);
+            MarkActiveSheetDirty();
+            _grid.Invalidate();
+            SyncFormulaBarFromCurrentCell();
+        }
+
+        private void SheetAutoFitColumns()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null || _grid == null) return;
+            SheetData sh = t.Workbook.ActiveSheet;
+            int scanRows = Math.Min(sh.MaxRow, 200);
+            for (int c = 0; c < _grid.ColumnCount; c++)
+            {
+                int best = 68;
+                for (int r = 0; r < scanRows; r++)
+                {
+                    string v = sh.GetDisplayOrRaw(r, c);
+                    if (string.IsNullOrEmpty(v)) continue;
+                    int w = TextRenderer.MeasureText(v, _grid.Font).Width + 18;
+                    if (w > best) best = w;
+                }
+                _grid.Columns[c].Width = Math.Min(320, best);
+            }
+        }
+
+        private void SheetClearSelection()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null || _grid == null) return;
+            SheetData sh = t.Workbook.ActiveSheet;
+            for (int i = 0; i < _grid.SelectedCells.Count; i++)
+                sh.SetRaw(_grid.SelectedCells[i].RowIndex, _grid.SelectedCells[i].ColumnIndex, "");
+            FormulaEngine.RecalculateWorkbook(t.Workbook);
+            MarkActiveSheetDirty();
+            _grid.Invalidate();
+            SyncFormulaBarFromCurrentCell();
+            UpdateStatusBar();
+        }
+
+        private void SheetCopySelection()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null || _grid == null || _grid.SelectedCells.Count == 0) return;
+            int rMin = int.MaxValue, rMax = -1, cMin = int.MaxValue, cMax = -1;
+            for (int i = 0; i < _grid.SelectedCells.Count; i++)
+            {
+                DataGridViewCell cell = _grid.SelectedCells[i];
+                if (cell.RowIndex < rMin) rMin = cell.RowIndex;
+                if (cell.RowIndex > rMax) rMax = cell.RowIndex;
+                if (cell.ColumnIndex < cMin) cMin = cell.ColumnIndex;
+                if (cell.ColumnIndex > cMax) cMax = cell.ColumnIndex;
+            }
+            SheetData sh = t.Workbook.ActiveSheet;
+            StringBuilder sb = new StringBuilder();
+            for (int r = rMin; r <= rMax; r++)
+            {
+                if (r > rMin) sb.Append("\r\n");
+                for (int c = cMin; c <= cMax; c++)
+                {
+                    if (c > cMin) sb.Append('\t');
+                    sb.Append(sh.GetDisplayOrRaw(r, c));
+                }
+            }
+            try { Clipboard.SetText(sb.ToString()); } catch { }
+        }
+
+        private void SheetPasteAtCurrent()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null || _grid == null || _grid.CurrentCell == null) return;
+            try
+            {
+                if (!Clipboard.ContainsText()) return;
+                string raw = TextUtils.NormalizeToCrlf(Clipboard.GetText());
+                string[] lines = raw.Split(new string[] { "\r\n" }, StringSplitOptions.None);
+                // Ignore trailing blank newline that Excel appends on copy
+                int rowCount = lines.Length;
+                if (rowCount > 1 && lines[rowCount - 1].Length == 0) rowCount--;
+
+                SheetData sh = t.Workbook.ActiveSheet;
+                int baseR = _grid.CurrentCell.RowIndex;
+                int baseC = _grid.CurrentCell.ColumnIndex;
+                for (int r = 0; r < rowCount; r++)
+                {
+                    string[] cols = lines[r].Split('\t');
+                    for (int c = 0; c < cols.Length; c++)
+                        sh.SetRaw(baseR + r, baseC + c, cols[c]);
+                }
+                FormulaEngine.RecalculateWorkbook(t.Workbook);
+                MarkActiveSheetDirty();
+                BindActiveSheetToGrid();
+                UpdateStatusBar();
+            }
+            catch { }
+        }
+
+        private void OpenActiveSheetAsText()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || string.IsNullOrEmpty(t.FilePath) || !File.Exists(t.FilePath)) return;
+            string enc, eol;
+            string content = TextUtils.ReadFileAutoDetect(t.FilePath, out enc, out eol);
+            t.Kind = DocKind.Text;
+            t.Content = content;
+            t.SavedContent = content;
+            t.EncodingName = enc;
+            t.LineEnding = eol;
+            t.Workbook = null;
+            t.IsDirty = false;
+            SwitchToTab(_activeIdx);
+        }
+
+        private void MarkActiveSheetDirty()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null || t.Kind != DocKind.Sheet) return;
+            t.IsDirty = true;
+            _sessionDirty = true;
+            _tabBar.Invalidate();
+            UpdateWindowTitle();
+        }
+
+        private void DoCutActive()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null) return;
+            if (t.Kind == DocKind.Word && _rtfEditor != null) _rtfEditor.Cut();
+            else if (t.Kind == DocKind.Sheet) { SheetCopySelection(); SheetClearSelection(); }
+            else _editor.Cut();
+        }
+
+        private void DoCopyActive()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null) return;
+            if (t.Kind == DocKind.Word && _rtfEditor != null) _rtfEditor.Copy();
+            else if (t.Kind == DocKind.Sheet) SheetCopySelection();
+            else _editor.Copy();
+        }
+
+        private void DoPasteActive()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null) return;
+            if (t.Kind == DocKind.Word && _rtfEditor != null) _rtfEditor.Paste();
+            else if (t.Kind == DocKind.Sheet) SheetPasteAtCurrent();
+            else PastePlainText();
+        }
+
+        private void DoSelectAllActive()
+        {
+            NoteTab t = ActiveTab;
+            if (t == null) return;
+            if (t.Kind == DocKind.Word && _rtfEditor != null) _rtfEditor.SelectAll();
+            else if (t.Kind == DocKind.Sheet && _grid != null) _grid.SelectAll();
+            else _editor.SelectAll();
         }
 
         public NoteTab ActiveTab
@@ -1353,9 +2473,43 @@ namespace NillyNotePro
         {
             SyncActiveTabFromEditor();
             NoteTab tab = new NoteTab();
+            tab.Kind = DocKind.Text;
             tab.FilePath = filePath;
             tab.Content = TextUtils.NormalizeToCrlf(content ?? "");
             tab.SavedContent = tab.Content;
+            tab.IsDirty = false;
+            _tabs.Add(tab);
+            if (makeActive) SwitchToTab(_tabs.Count - 1);
+            else _tabBar.Invalidate();
+            _sessionDirty = true;
+            return tab;
+        }
+
+        public NoteTab CreateNewWordTab(string filePath, bool makeActive)
+        {
+            SyncActiveTabFromEditor();
+            EnsureWordControls();
+            NoteTab tab = new NoteTab();
+            tab.Kind = DocKind.Word;
+            tab.FilePath = filePath;
+            tab.Title = "Έγγραφο Word";
+            tab.IsDirty = false;
+            _tabs.Add(tab);
+            if (makeActive) SwitchToTab(_tabs.Count - 1);
+            else _tabBar.Invalidate();
+            _sessionDirty = true;
+            return tab;
+        }
+
+        public NoteTab CreateNewSheetTab(string filePath, WorkbookData wb, bool makeActive)
+        {
+            SyncActiveTabFromEditor();
+            EnsureSheetControls();
+            NoteTab tab = new NoteTab();
+            tab.Kind = DocKind.Sheet;
+            tab.FilePath = filePath;
+            tab.Title = "Φύλλο Excel";
+            tab.Workbook = wb ?? WorkbookData.CreateEmpty();
             tab.IsDirty = false;
             _tabs.Add(tab);
             if (makeActive) SwitchToTab(_tabs.Count - 1);
@@ -1379,37 +2533,86 @@ namespace NillyNotePro
                         return;
                     }
                 }
-                string enc = "UTF-8", eol = "CRLF", content = "";
-                DateTime writeUtc = DateTime.MinValue;
-                if (File.Exists(full))
+
+                DocKind kind = OfficeFormat.DetectKind(full);
+                DateTime writeUtc = File.Exists(full) ? File.GetLastWriteTimeUtc(full) : DateTime.MinValue;
+                bool canReuseEmpty = (_tabs.Count == 1 && _tabs[0].Kind == DocKind.Text &&
+                    string.IsNullOrEmpty(_tabs[0].FilePath) && !_tabs[0].IsDirty && string.IsNullOrEmpty(_tabs[0].Content));
+
+                if (kind == DocKind.Word)
                 {
-                    content = TextUtils.ReadFileAutoDetect(full, out enc, out eol);
-                    writeUtc = File.GetLastWriteTimeUtc(full);
+                    EnsureWordControls();
+                    NoteTab target = canReuseEmpty ? _tabs[0] : new NoteTab();
+                    target.Kind = DocKind.Word;
+                    target.FilePath = full;
+                    target.LastDiskWriteUtc = writeUtc;
+                    target.IsDirty = false;
+                    target.RtfContent = null;
+                    target.SavedRtf = null;
+
+                    bool prev = _switching;
+                    _switching = true;
+                    try
+                    {
+                        WordEngine.LoadIntoRichTextBox(full, _rtfEditor, WordCanvasFg(), "Calibri", 11f);
+                        target.RtfContent = _rtfEditor.Rtf;
+                        target.SavedRtf = target.RtfContent;
+                        target.Content = _rtfEditor.Text;
+                    }
+                    finally { _switching = prev; }
+
+                    if (!canReuseEmpty) _tabs.Add(target);
+                    _activeIdx = -1;
+                    SwitchToTab(canReuseEmpty ? 0 : (_tabs.Count - 1));
                 }
-                // Reuse single empty clean Untitled tab if present
-                if (_tabs.Count == 1 && string.IsNullOrEmpty(_tabs[0].FilePath) && !_tabs[0].IsDirty && string.IsNullOrEmpty(_tabs[0].Content))
+                else if (kind == DocKind.Sheet)
                 {
-                    NoteTab t0 = _tabs[0];
-                    t0.FilePath = full;
-                    t0.Content = content;
-                    t0.SavedContent = content;
-                    t0.EncodingName = enc;
-                    t0.LineEnding = eol;
-                    t0.LastDiskWriteUtc = writeUtc;
-                    t0.IsDirty = false;
-                    t0.UndoStack.Clear(); t0.RedoStack.Clear();
-                    SwitchToTab(0);
+                    EnsureSheetControls();
+                    WorkbookData wb = File.Exists(full) ? SheetEngine.LoadWorkbook(full) : WorkbookData.CreateEmpty();
+                    NoteTab target = canReuseEmpty ? _tabs[0] : new NoteTab();
+                    target.Kind = DocKind.Sheet;
+                    target.FilePath = full;
+                    target.Workbook = wb;
+                    target.SheetCurRow = 0; target.SheetCurCol = 0;
+                    target.LastDiskWriteUtc = writeUtc;
+                    target.IsDirty = false;
+
+                    if (!canReuseEmpty) _tabs.Add(target);
+                    _activeIdx = -1;
+                    SwitchToTab(canReuseEmpty ? 0 : (_tabs.Count - 1));
                 }
                 else
                 {
-                    NoteTab t = CreateNewTab(full, content, false);
-                    t.EncodingName = enc;
-                    t.LineEnding = eol;
-                    t.LastDiskWriteUtc = writeUtc;
-                    SwitchToTab(_tabs.Count - 1);
+                    string enc = "UTF-8", eol = "CRLF", content = "";
+                    if (File.Exists(full))
+                        content = TextUtils.ReadFileAutoDetect(full, out enc, out eol);
+
+                    if (canReuseEmpty)
+                    {
+                        NoteTab t0 = _tabs[0];
+                        t0.Kind = DocKind.Text;
+                        t0.FilePath = full;
+                        t0.Content = content;
+                        t0.SavedContent = content;
+                        t0.EncodingName = enc;
+                        t0.LineEnding = eol;
+                        t0.LastDiskWriteUtc = writeUtc;
+                        t0.IsDirty = false;
+                        t0.UndoStack.Clear(); t0.RedoStack.Clear();
+                        SwitchToTab(0);
+                    }
+                    else
+                    {
+                        NoteTab t = CreateNewTab(full, content, false);
+                        t.EncodingName = enc;
+                        t.LineEnding = eol;
+                        t.LastDiskWriteUtc = writeUtc;
+                        SwitchToTab(_tabs.Count - 1);
+                    }
                 }
                 AddRecentFile(full);
                 _sessionDirty = true;
+                Native.TrimMemory();
             }
             catch (Exception ex)
             {
@@ -1421,9 +2624,34 @@ namespace NillyNotePro
         {
             NoteTab t = ActiveTab;
             if (t == null) return;
-            t.Content = _editor.Text;
-            t.SelStart = _editor.SelectionStart;
-            t.SelLength = _editor.SelectionLength;
+            if (t.Kind == DocKind.Word)
+            {
+                if (_rtfEditor != null)
+                {
+                    t.RtfContent = _rtfEditor.Rtf;
+                    t.Content = _rtfEditor.Text;
+                    t.SelStart = _rtfEditor.SelectionStart;
+                    t.SelLength = _rtfEditor.SelectionLength;
+                }
+            }
+            else if (t.Kind == DocKind.Sheet)
+            {
+                if (_grid != null && _grid.IsCurrentCellInEditMode)
+                {
+                    try { _grid.EndEdit(); } catch { }
+                }
+                if (_grid != null && _grid.CurrentCell != null)
+                {
+                    t.SheetCurRow = _grid.CurrentCell.RowIndex;
+                    t.SheetCurCol = _grid.CurrentCell.ColumnIndex;
+                }
+            }
+            else
+            {
+                t.Content = _editor.Text;
+                t.SelStart = _editor.SelectionStart;
+                t.SelLength = _editor.SelectionLength;
+            }
         }
 
         public void SwitchToTab(int index)
@@ -1439,20 +2667,65 @@ namespace NillyNotePro
             _switching = true;
             try
             {
-                _editor.Text = t.Content ?? "";
-                int s = Math.Max(0, Math.Min(_editor.Text.Length, t.SelStart));
-                int l = Math.Max(0, Math.Min(_editor.Text.Length - s, t.SelLength));
-                _editor.SelectionStart = s;
-                _editor.SelectionLength = l;
+                if (t.Kind == DocKind.Word)
+                {
+                    EnsureWordControls();
+                    _textWrap.Visible = false;
+                    if (_sheetHost != null) _sheetHost.Visible = false;
+                    _wordHost.Visible = true;
+
+                    if (!string.IsNullOrEmpty(t.RtfContent))
+                    {
+                        _rtfEditor.Rtf = t.RtfContent;
+                        WordEngine.AdaptBlackTextForDarkTheme(_rtfEditor, WordCanvasFg());
+                    }
+                    else
+                    {
+                        _rtfEditor.Clear();
+                        _rtfEditor.ForeColor = WordCanvasFg();
+                        _rtfEditor.Font = new Font("Calibri", 11f);
+                        if (!string.IsNullOrEmpty(t.Content)) _rtfEditor.Text = t.Content;
+                        t.RtfContent = _rtfEditor.Rtf;
+                        if (t.SavedRtf == null) t.SavedRtf = t.RtfContent;
+                    }
+                    int s = Math.Max(0, Math.Min(_rtfEditor.TextLength, t.SelStart));
+                    int l = Math.Max(0, Math.Min(_rtfEditor.TextLength - s, t.SelLength));
+                    _rtfEditor.Select(s, l);
+                    SyncWordToolbarFromSelection();
+                }
+                else if (t.Kind == DocKind.Sheet)
+                {
+                    EnsureSheetControls();
+                    _textWrap.Visible = false;
+                    if (_wordHost != null) _wordHost.Visible = false;
+                    _sheetHost.Visible = true;
+                }
+                else
+                {
+                    if (_wordHost != null) _wordHost.Visible = false;
+                    if (_sheetHost != null) _sheetHost.Visible = false;
+                    _textWrap.Visible = true;
+
+                    _editor.Text = t.Content ?? "";
+                    int s = Math.Max(0, Math.Min(_editor.Text.Length, t.SelStart));
+                    int l = Math.Max(0, Math.Min(_editor.Text.Length - s, t.SelLength));
+                    _editor.SelectionStart = s;
+                    _editor.SelectionLength = l;
+                }
             }
             finally { _switching = false; }
+
+            if (t.Kind == DocKind.Sheet) BindActiveSheetToGrid();
 
             _undoCoalesce = false;
             _tabBar.Invalidate();
             UpdateWindowTitle();
             UpdateStatusBar();
             if (_findPanel.Visible) UpdateFindCount();
-            _editor.Focus();
+
+            if (t.Kind == DocKind.Word && _rtfEditor != null) _rtfEditor.Focus();
+            else if (t.Kind == DocKind.Sheet && _grid != null) _grid.Focus();
+            else _editor.Focus();
         }
 
         private void CloseTab(int index)
@@ -1461,8 +2734,8 @@ namespace NillyNotePro
             if (index == _activeIdx) SyncActiveTabFromEditor();
             NoteTab t = _tabs[index];
 
-            // Prompt only if modified (and has a file path or non-empty content)
-            if (t.IsDirty && !string.IsNullOrEmpty(t.Content))
+            bool hasUnsaved = t.IsDirty && (t.Kind == DocKind.Sheet || !string.IsNullOrEmpty(t.Content));
+            if (hasUnsaved)
             {
                 SwitchToTab(index);
                 DialogResult dr = MessageBox.Show(this,
@@ -1485,6 +2758,7 @@ namespace NillyNotePro
                 SwitchToTab(next);
             }
             _sessionDirty = true;
+            Native.TrimMemory();
         }
 
         private void OnTabContextMenu(int idx, Point pt)
@@ -1556,7 +2830,9 @@ namespace NillyNotePro
         private void DoUndo()
         {
             NoteTab t = ActiveTab;
-            if (t == null || t.UndoStack.Count == 0) return;
+            if (t == null) return;
+            if (t.Kind == DocKind.Word && _rtfEditor != null) { if (_rtfEditor.CanUndo) _rtfEditor.Undo(); return; }
+            if (t.Kind == DocKind.Sheet || t.UndoStack.Count == 0) return;
             SyncActiveTabFromEditor();
             t.RedoStack.Add(new UndoSnapshot(t.Content, t.SelStart, t.SelLength));
             UndoSnapshot snap = t.UndoStack[t.UndoStack.Count - 1];
@@ -1567,7 +2843,9 @@ namespace NillyNotePro
         private void DoRedo()
         {
             NoteTab t = ActiveTab;
-            if (t == null || t.RedoStack.Count == 0) return;
+            if (t == null) return;
+            if (t.Kind == DocKind.Word && _rtfEditor != null) { if (_rtfEditor.CanRedo) _rtfEditor.Redo(); return; }
+            if (t.Kind == DocKind.Sheet || t.RedoStack.Count == 0) return;
             SyncActiveTabFromEditor();
             t.UndoStack.Add(new UndoSnapshot(t.Content, t.SelStart, t.SelLength));
             UndoSnapshot snap = t.RedoStack[t.RedoStack.Count - 1];
@@ -1623,7 +2901,12 @@ namespace NillyNotePro
             using (OpenFileDialog ofd = new OpenFileDialog())
             {
                 ofd.Multiselect = true;
-                ofd.Filter = "Αρχεία κειμένου (*.txt;*.log;*.md;*.ini;*.csv;*.json;*.srt;*.nfo)|*.txt;*.log;*.md;*.ini;*.cfg;*.conf;*.csv;*.json;*.xml;*.srt;*.nfo|Όλα τα αρχεία (*.*)|*.*";
+                ofd.Filter =
+                    "Όλα τα Έγγραφα (TXT, Word, Excel)|*.txt;*.md;*.log;*.ini;*.cfg;*.json;*.xml;*.srt;*.nfo;*.docx;*.rtf;*.odt;*.doc;*.xlsx;*.xls;*.ods;*.csv;*.tsv|" +
+                    "Έγγραφα Word (*.docx;*.rtf;*.odt;*.doc)|*.docx;*.rtf;*.odt;*.doc|" +
+                    "Φύλλα Excel (*.xlsx;*.xls;*.ods;*.csv;*.tsv)|*.xlsx;*.xls;*.ods;*.csv;*.tsv|" +
+                    "Αρχεία κειμένου (*.txt;*.log;*.md;*.ini;*.json;*.srt)|*.txt;*.log;*.md;*.ini;*.cfg;*.conf;*.json;*.xml;*.srt;*.nfo|" +
+                    "Όλα τα αρχεία (*.*)|*.*";
                 if (ofd.ShowDialog(this) == DialogResult.OK)
                 {
                     for (int i = 0; i < ofd.FileNames.Length; i++)
@@ -1638,12 +2921,30 @@ namespace NillyNotePro
             if (t == null) return false;
             SyncActiveTabFromEditor();
             string target = t.FilePath;
-            if (saveAs || string.IsNullOrEmpty(target))
+            string curExt = string.IsNullOrEmpty(target) ? "" : Path.GetExtension(target).ToLowerInvariant();
+            bool legacyReadOnly = (t.Kind == DocKind.Word && curExt == ".doc") || (t.Kind == DocKind.Sheet && curExt == ".xls");
+
+            if (saveAs || string.IsNullOrEmpty(target) || legacyReadOnly)
             {
                 using (SaveFileDialog sfd = new SaveFileDialog())
                 {
-                    sfd.Filter = "Αρχείο κειμένου (*.txt)|*.txt|Markdown (*.md)|*.md|Log (*.log)|*.log|Όλα τα αρχεία (*.*)|*.*";
-                    sfd.FileName = string.IsNullOrEmpty(target) ? "Σημείωση.txt" : Path.GetFileName(target);
+                    if (t.Kind == DocKind.Word)
+                    {
+                        sfd.Filter = "Έγγραφο Word (*.docx)|*.docx|Rich Text (*.rtf)|*.rtf|OpenDocument (*.odt)|*.odt|Απλό κείμενο (*.txt)|*.txt";
+                        string stem = string.IsNullOrEmpty(target) ? "Έγγραφο" : Path.GetFileNameWithoutExtension(target);
+                        sfd.FileName = stem + (curExt == ".rtf" || curExt == ".odt" ? curExt : ".docx");
+                    }
+                    else if (t.Kind == DocKind.Sheet)
+                    {
+                        sfd.Filter = "Βιβλίο εργασίας Excel (*.xlsx)|*.xlsx|CSV (UTF-8 Excel) (*.csv)|*.csv|TSV (*.tsv)|*.tsv|OpenDocument Calc (*.ods)|*.ods";
+                        string stem = string.IsNullOrEmpty(target) ? "Φύλλο" : Path.GetFileNameWithoutExtension(target);
+                        sfd.FileName = stem + (curExt == ".csv" || curExt == ".tsv" || curExt == ".ods" ? curExt : ".xlsx");
+                    }
+                    else
+                    {
+                        sfd.Filter = "Αρχείο κειμένου (*.txt)|*.txt|Markdown (*.md)|*.md|Log (*.log)|*.log|Όλα τα αρχεία (*.*)|*.*";
+                        sfd.FileName = string.IsNullOrEmpty(target) ? "Σημείωση.txt" : Path.GetFileName(target);
+                    }
                     if (!string.IsNullOrEmpty(target))
                     {
                         try { sfd.InitialDirectory = Path.GetDirectoryName(target); } catch { }
@@ -1654,9 +2955,23 @@ namespace NillyNotePro
             }
             try
             {
-                TextUtils.WriteFileWithEncoding(target, t.Content, t.EncodingName, t.LineEnding);
+                if (t.Kind == DocKind.Word)
+                {
+                    EnsureWordControls();
+                    WordEngine.SaveFromRichTextBox(target, _rtfEditor, WordCanvasFg());
+                    t.SavedRtf = t.RtfContent;
+                }
+                else if (t.Kind == DocKind.Sheet)
+                {
+                    if (t.Workbook == null) t.Workbook = WorkbookData.CreateEmpty();
+                    SheetEngine.SaveWorkbook(target, t.Workbook);
+                }
+                else
+                {
+                    TextUtils.WriteFileWithEncoding(target, t.Content, t.EncodingName, t.LineEnding);
+                    t.SavedContent = t.Content;
+                }
                 t.FilePath = target;
-                t.SavedContent = t.Content;
                 t.IsDirty = false;
                 t.LastDiskWriteUtc = File.GetLastWriteTimeUtc(target);
                 AddRecentFile(target);
@@ -1690,26 +3005,113 @@ namespace NillyNotePro
         {
             NoteTab t = ActiveTab;
             if (t == null || string.IsNullOrEmpty(t.FilePath) || !File.Exists(t.FilePath)) return;
-            string enc, eol;
-            string text = TextUtils.ReadFileAutoDetect(t.FilePath, out enc, out eol);
-            t.EncodingName = enc;
-            t.LineEnding = eol;
-            t.SavedContent = text;
-            ApplyEditorTextProgrammatically(t, text, 0, 0, true);
+            try
+            {
+                if (t.Kind == DocKind.Word)
+                {
+                    EnsureWordControls();
+                    bool prev = _switching; _switching = true;
+                    try
+                    {
+                        WordEngine.LoadIntoRichTextBox(t.FilePath, _rtfEditor, WordCanvasFg(), "Calibri", 11f);
+                        t.RtfContent = _rtfEditor.Rtf;
+                        t.SavedRtf = t.RtfContent;
+                        t.Content = _rtfEditor.Text;
+                        t.IsDirty = false;
+                    }
+                    finally { _switching = prev; }
+                    _tabBar.Invalidate(); UpdateWindowTitle(); UpdateStatusBar();
+                }
+                else if (t.Kind == DocKind.Sheet)
+                {
+                    t.Workbook = SheetEngine.LoadWorkbook(t.FilePath);
+                    t.IsDirty = false;
+                    BindActiveSheetToGrid();
+                    _tabBar.Invalidate(); UpdateWindowTitle(); UpdateStatusBar();
+                }
+                else
+                {
+                    string enc, eol;
+                    string text = TextUtils.ReadFileAutoDetect(t.FilePath, out enc, out eol);
+                    t.EncodingName = enc;
+                    t.LineEnding = eol;
+                    t.SavedContent = text;
+                    ApplyEditorTextProgrammatically(t, text, 0, 0, true);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Αδυναμία επαναφόρτωσης:\r\n" + ex.Message, "NillyNote Pro", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private void PrintActiveDocument()
         {
             SyncActiveTabFromEditor();
-            _printText = _editor.Text ?? "";
+            NoteTab t = ActiveTab;
+            if (t == null) return;
+
+            if (t.Kind == DocKind.Sheet && t.Workbook != null)
+            {
+                SheetData sh = t.Workbook.ActiveSheet;
+                sh.RecalculateBounds();
+                _printSheetRow = 0;
+                using (PrintDocument pd = new PrintDocument())
+                {
+                    pd.DocumentName = t.DisplayTitle + " — " + sh.Name;
+                    pd.PrintPage += delegate(object s, PrintPageEventArgs e)
+                    {
+                        int cols = Math.Max(1, Math.Min(10, sh.MaxCol));
+                        int colW = Math.Max(55, e.MarginBounds.Width / cols);
+                        int rowH = 22;
+                        int y = e.MarginBounds.Top;
+                        using (Font fHdr = new Font("Segoe UI", 8.5f, FontStyle.Bold))
+                        using (Font fCell = new Font("Segoe UI", 8.5f))
+                        using (Pen gridPen = new Pen(Color.FromArgb(180, 180, 180)))
+                        using (SolidBrush hdrBr = new SolidBrush(Color.FromArgb(238, 240, 244)))
+                        {
+                            // Column headers
+                            for (int c = 0; c < cols; c++)
+                            {
+                                Rectangle r = new Rectangle(e.MarginBounds.Left + c * colW, y, colW, rowH);
+                                e.Graphics.FillRectangle(hdrBr, r);
+                                e.Graphics.DrawRectangle(gridPen, r);
+                                TextRenderer.DrawText(e.Graphics, OfficeFormat.ColIndexToName(c), fHdr, r, Color.Black, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                            }
+                            y += rowH;
+                            while (_printSheetRow < sh.MaxRow && y + rowH <= e.MarginBounds.Bottom)
+                            {
+                                for (int c = 0; c < cols; c++)
+                                {
+                                    Rectangle r = new Rectangle(e.MarginBounds.Left + c * colW, y, colW, rowH);
+                                    e.Graphics.DrawRectangle(gridPen, r);
+                                    Rectangle tr = new Rectangle(r.Left + 3, r.Top, r.Width - 6, r.Height);
+                                    TextRenderer.DrawText(e.Graphics, sh.GetDisplayOrRaw(_printSheetRow, c), fCell, tr, Color.Black, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                                }
+                                y += rowH;
+                                _printSheetRow++;
+                            }
+                        }
+                        e.HasMorePages = (_printSheetRow < sh.MaxRow);
+                    };
+                    using (PrintDialog dlg = new PrintDialog())
+                    {
+                        dlg.Document = pd;
+                        if (dlg.ShowDialog(this) == DialogResult.OK) pd.Print();
+                    }
+                }
+                return;
+            }
+
+            _printText = (t.Kind == DocKind.Word && _rtfEditor != null) ? (_rtfEditor.Text ?? "") : (_editor.Text ?? "");
             _printPos = 0;
             using (PrintDocument pd = new PrintDocument())
             {
-                pd.DocumentName = ActiveTab != null ? ActiveTab.DisplayTitle : "NillyNote Pro";
+                pd.DocumentName = t.DisplayTitle;
                 pd.PrintPage += delegate(object s, PrintPageEventArgs e)
                 {
                     int charsFitted, linesFilled;
-                    using (Font pf = new Font(_fontFamily, _baseFontSize))
+                    using (Font pf = new Font(t.Kind == DocKind.Word ? "Calibri" : _fontFamily, _baseFontSize))
                     {
                         string rem = _printText.Substring(_printPos);
                         e.Graphics.MeasureString(rem, pf, e.MarginBounds.Size, StringFormat.GenericTypographic, out charsFitted, out linesFilled);
@@ -1727,14 +3129,23 @@ namespace NillyNotePro
         }
 
         // ====================================================================
-        // FIND & REPLACE
+        // FIND & REPLACE (UNIFIED: TEXT · WORD · EXCEL CELLS)
         // ====================================================================
         private void OpenFindBar(bool withReplace)
         {
             _findPanel.Visible = true;
             SetReplaceRowVisible(withReplace);
-            if (_editor.SelectionLength > 0 && _editor.SelectionLength < 160 && !_editor.SelectedText.Contains("\n"))
-                _txtFind.Text = _editor.SelectedText;
+            NoteTab t = ActiveTab;
+            if (t != null && t.Kind == DocKind.Word && _rtfEditor != null)
+            {
+                if (_rtfEditor.SelectionLength > 0 && _rtfEditor.SelectionLength < 160 && !_rtfEditor.SelectedText.Contains("\n"))
+                    _txtFind.Text = _rtfEditor.SelectedText;
+            }
+            else if (t == null || t.Kind == DocKind.Text)
+            {
+                if (_editor.SelectionLength > 0 && _editor.SelectionLength < 160 && !_editor.SelectedText.Contains("\n"))
+                    _txtFind.Text = _editor.SelectedText;
+            }
             _txtFind.Focus();
             _txtFind.SelectAll();
             UpdateFindCount();
@@ -1752,7 +3163,44 @@ namespace NillyNotePro
         private void CloseFindBar()
         {
             _findPanel.Visible = false;
-            _editor.Focus();
+            NoteTab t = ActiveTab;
+            if (t != null && t.Kind == DocKind.Word && _rtfEditor != null) _rtfEditor.Focus();
+            else if (t != null && t.Kind == DocKind.Sheet && _grid != null) _grid.Focus();
+            else _editor.Focus();
+        }
+
+        private TextBoxBase ActiveTextBoxBase()
+        {
+            NoteTab t = ActiveTab;
+            if (t != null && t.Kind == DocKind.Word && _rtfEditor != null) return _rtfEditor;
+            return _editor;
+        }
+
+        private List<long> FindSheetMatchingCells()
+        {
+            List<long> hits = new List<long>();
+            NoteTab t = ActiveTab;
+            string q = _txtFind.Text;
+            if (t == null || t.Kind != DocKind.Sheet || t.Workbook == null || string.IsNullOrEmpty(q)) return hits;
+            SheetData sh = t.Workbook.ActiveSheet;
+            try
+            {
+                string pattern = _findRegex ? q : Regex.Escape(q);
+                RegexOptions opt = _findCase ? RegexOptions.None : RegexOptions.IgnoreCase;
+                Regex rx = new Regex(pattern, opt);
+                List<long> keys = new List<long>(sh.RawCells.Keys);
+                keys.Sort();
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    int r = SheetData.UnpackRow(keys[i]);
+                    int c = SheetData.UnpackCol(keys[i]);
+                    string disp = sh.GetDisplayOrRaw(r, c);
+                    string raw = sh.GetRaw(r, c);
+                    if (rx.IsMatch(disp) || rx.IsMatch(raw)) hits.Add(keys[i]);
+                }
+            }
+            catch { }
+            return hits;
         }
 
         private List<Match> FindAllMatches()
@@ -1762,9 +3210,10 @@ namespace NillyNotePro
             if (string.IsNullOrEmpty(q)) return list;
             try
             {
+                TextBoxBase tb = ActiveTextBoxBase();
                 string pattern = _findRegex ? q : Regex.Escape(q);
                 RegexOptions opt = _findCase ? RegexOptions.None : RegexOptions.IgnoreCase;
-                foreach (Match m in Regex.Matches(_editor.Text, pattern, opt))
+                foreach (Match m in Regex.Matches(tb.Text, pattern, opt))
                     if (m.Length > 0) list.Add(m);
             }
             catch { }
@@ -1773,26 +3222,71 @@ namespace NillyNotePro
 
         private void UpdateFindCount()
         {
+            NoteTab t = ActiveTab;
+            if (t != null && t.Kind == DocKind.Sheet)
+            {
+                List<long> hits = FindSheetMatchingCells();
+                if (hits.Count == 0) { _lblFindCount.Text = "0/0"; return; }
+                int cur = 0;
+                if (_grid != null && _grid.CurrentCell != null)
+                {
+                    long curKey = SheetData.PackKey(_grid.CurrentCell.RowIndex, _grid.CurrentCell.ColumnIndex);
+                    int idx = hits.IndexOf(curKey);
+                    if (idx >= 0) cur = idx + 1;
+                }
+                _lblFindCount.Text = cur + "/" + hits.Count;
+                return;
+            }
+            TextBoxBase tb = ActiveTextBoxBase();
             List<Match> matches = FindAllMatches();
             if (matches.Count == 0) { _lblFindCount.Text = "0/0"; return; }
-            int cur = 0;
+            int curIdx = 0;
             for (int i = 0; i < matches.Count; i++)
             {
-                if (matches[i].Index == _editor.SelectionStart && matches[i].Length == _editor.SelectionLength)
-                { cur = i + 1; break; }
+                if (matches[i].Index == tb.SelectionStart && matches[i].Length == tb.SelectionLength)
+                { curIdx = i + 1; break; }
             }
-            _lblFindCount.Text = cur + "/" + matches.Count;
+            _lblFindCount.Text = curIdx + "/" + matches.Count;
         }
 
         private void FindNext(bool backward)
         {
+            NoteTab t = ActiveTab;
+            if (t != null && t.Kind == DocKind.Sheet && _grid != null)
+            {
+                List<long> hits = FindSheetMatchingCells();
+                if (hits.Count == 0) { _lblFindCount.Text = "0/0"; return; }
+                long curKey = _grid.CurrentCell != null ? SheetData.PackKey(_grid.CurrentCell.RowIndex, _grid.CurrentCell.ColumnIndex) : -1;
+                int pickIdx = 0;
+                if (!backward)
+                {
+                    pickIdx = 0;
+                    for (int i = 0; i < hits.Count; i++) if (hits[i] > curKey) { pickIdx = i; break; }
+                }
+                else
+                {
+                    pickIdx = hits.Count - 1;
+                    for (int i = hits.Count - 1; i >= 0; i--) if (hits[i] < curKey) { pickIdx = i; break; }
+                }
+                int r = SheetData.UnpackRow(hits[pickIdx]);
+                int c = SheetData.UnpackCol(hits[pickIdx]);
+                if (r < _grid.RowCount && c < _grid.ColumnCount)
+                {
+                    _grid.CurrentCell = _grid[c, r];
+                    _grid.FirstDisplayedScrollingRowIndex = Math.Max(0, r - 2);
+                }
+                _lblFindCount.Text = (pickIdx + 1) + "/" + hits.Count;
+                return;
+            }
+
+            TextBoxBase tb = ActiveTextBoxBase();
             List<Match> matches = FindAllMatches();
             if (matches.Count == 0) { _lblFindCount.Text = "0/0"; return; }
             Match pick = null;
             int idxNum = 1;
             if (!backward)
             {
-                int after = _editor.SelectionStart + _editor.SelectionLength;
+                int after = tb.SelectionStart + tb.SelectionLength;
                 for (int i = 0; i < matches.Count; i++)
                 {
                     if (matches[i].Index >= after) { pick = matches[i]; idxNum = i + 1; break; }
@@ -1801,37 +3295,66 @@ namespace NillyNotePro
             }
             else
             {
-                int before = _editor.SelectionStart;
+                int before = tb.SelectionStart;
                 for (int i = matches.Count - 1; i >= 0; i--)
                 {
                     if (matches[i].Index < before) { pick = matches[i]; idxNum = i + 1; break; }
                 }
                 if (pick == null) { pick = matches[matches.Count - 1]; idxNum = matches.Count; }
             }
-            _editor.SelectionStart = pick.Index;
-            _editor.SelectionLength = pick.Length;
-            _editor.ScrollToCaret();
+            tb.SelectionStart = pick.Index;
+            tb.SelectionLength = pick.Length;
+            tb.ScrollToCaret();
             _lblFindCount.Text = idxNum + "/" + matches.Count;
         }
 
         private void ReplaceOne()
         {
             string q = _txtFind.Text;
-            if (string.IsNullOrEmpty(q)) return;
+            NoteTab t = ActiveTab;
+            if (string.IsNullOrEmpty(q) || t == null) return;
+
+            if (t.Kind == DocKind.Sheet && t.Workbook != null && _grid != null && _grid.CurrentCell != null)
+            {
+                SheetData sh = t.Workbook.ActiveSheet;
+                int r = _grid.CurrentCell.RowIndex, c = _grid.CurrentCell.ColumnIndex;
+                string pattern = _findRegex ? q : Regex.Escape(q);
+                RegexOptions opt = _findCase ? RegexOptions.None : RegexOptions.IgnoreCase;
+                string rep = _txtReplace.Text ?? "";
+                string raw = sh.GetRaw(r, c);
+                string next = Regex.Replace(raw, pattern, _findRegex ? rep : rep.Replace("$", "$$"), opt);
+                if (next != raw)
+                {
+                    sh.SetRaw(r, c, next);
+                    FormulaEngine.RecalculateWorkbook(t.Workbook);
+                    MarkActiveSheetDirty();
+                    _grid.Invalidate();
+                    SyncFormulaBarFromCurrentCell();
+                }
+                FindNext(false);
+                return;
+            }
+
+            TextBoxBase tb = ActiveTextBoxBase();
             List<Match> matches = FindAllMatches();
             if (matches.Count == 0) return;
             Match cur = null;
             for (int i = 0; i < matches.Count; i++)
             {
-                if (matches[i].Index == _editor.SelectionStart && matches[i].Length == _editor.SelectionLength)
+                if (matches[i].Index == tb.SelectionStart && matches[i].Length == tb.SelectionLength)
                 { cur = matches[i]; break; }
             }
             if (cur == null) { FindNext(false); return; }
-            NoteTab t = ActiveTab;
-            if (t == null) return;
-            string rep = _txtReplace.Text ?? "";
-            string updated = _editor.Text.Substring(0, cur.Index) + rep + _editor.Text.Substring(cur.Index + cur.Length);
-            ApplyEditorTextProgrammatically(t, updated, cur.Index + rep.Length, 0, true);
+            string repStr = _txtReplace.Text ?? "";
+            if (t.Kind == DocKind.Word && _rtfEditor != null)
+            {
+                _rtfEditor.SelectedText = repStr;
+                MarkActiveWordDirty();
+                FindNext(false);
+                return;
+            }
+            string updated = _editor.Text.Substring(0, cur.Index) + repStr + _editor.Text.Substring(cur.Index + cur.Length);
+            ApplyEditorTextProgrammatically(t, updated, cur.Index + repStr.Length, 0, true);
             FindNext(false);
         }
 
@@ -1845,7 +3368,44 @@ namespace NillyNotePro
                 string pattern = _findRegex ? q : Regex.Escape(q);
                 RegexOptions opt = _findCase ? RegexOptions.None : RegexOptions.IgnoreCase;
                 string rep = _txtReplace.Text ?? "";
-                string updated = Regex.Replace(_editor.Text, pattern, _findRegex ? rep : rep.Replace("$", "$$"), opt);
+                string repSafe = _findRegex ? rep : rep.Replace("$", "$$");
+
+                if (t.Kind == DocKind.Sheet && t.Workbook != null)
+                {
+                    SheetData sh = t.Workbook.ActiveSheet;
+                    List<long> keys = new List<long>(sh.RawCells.Keys);
+                    bool changed = false;
+                    for (int i = 0; i < keys.Count; i++)
+                    {
+                        string raw = sh.RawCells[keys[i]];
+                        string next = Regex.Replace(raw, pattern, repSafe, opt);
+                        if (next != raw) { sh.RawCells[keys[i]] = next; changed = true; }
+                    }
+                    if (changed)
+                    {
+                        FormulaEngine.RecalculateWorkbook(t.Workbook);
+                        MarkActiveSheetDirty();
+                        if (_grid != null) _grid.Invalidate();
+                        SyncFormulaBarFromCurrentCell();
+                    }
+                    UpdateFindCount();
+                    return;
+                }
+
+                if (t.Kind == DocKind.Word && _rtfEditor != null)
+                {
+                    List<Match> matches = FindAllMatches();
+                    for (int i = matches.Count - 1; i >= 0; i--)
+                    {
+                        _rtfEditor.Select(matches[i].Index, matches[i].Length);
+                        _rtfEditor.SelectedText = rep;
+                    }
+                    if (matches.Count > 0) MarkActiveWordDirty();
+                    UpdateFindCount();
+                    return;
+                }
+
+                string updated = Regex.Replace(_editor.Text, pattern, repSafe, opt);
                 if (updated != _editor.Text)
                     ApplyEditorTextProgrammatically(t, updated, 0, 0, true);
                 UpdateFindCount();
@@ -2036,18 +3596,18 @@ namespace NillyNotePro
         private void ShowAboutDialog()
         {
             MessageBox.Show(this,
-                "NillyNote Pro v1.1.4 — Ultra-Light Windows 11 Pro Notepad\r\n" +
+                "NillyNote Pro v1.2.0 — Ultra-Light Notepad + Word & Excel Basics\r\n" +
                 "created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/\r\n\r\n" +
+                "Υποστηριζόμενα αρχεία (0 DLLs · 0 MB background RAM):\r\n" +
+                "• Σημειώσεις: .txt, .md, .log, .json, .xml, .ini, .srt\r\n" +
+                "• Word: .docx (R/W), .rtf (R/W), .odt (R/W), .doc (Ανάγνωση)\r\n" +
+                "• Excel: .xlsx (R/W), .csv/.tsv (R/W), .ods (R/W), .xls (Ανάγνωση)\r\n\r\n" +
                 "Κύριες συντομεύσεις:\r\n" +
-                "• Ctrl+N / Ctrl+W : Νέα / Κλείσιμο καρτέλας (ή Μεσαίο κλικ)\r\n" +
-                "• Ctrl+F / Ctrl+H : Εύρεση / Αντικατάσταση (με Regex)\r\n" +
-                "• Ctrl+G : Μετάβαση σε γραμμή\r\n" +
-                "• F5 : Εισαγωγή Ημερομηνίας & Ώρας\r\n" +
-                "• Ctrl+L : Εναλλαγή Checklist ☐ / ☑\r\n" +
-                "• Ctrl+T : Πάντα στην κορυφή (Pin)\r\n" +
-                "• Alt+Z : Αναδίπλωση λέξεων (Word Wrap)\r\n" +
-                "• Ctrl + Ροδέλα : Zoom\r\n" +
-                "• Αυτόματη επαναφορά καρτελών & πρόχειρων σημειώσεων!",
+                "• Ctrl+N / Ctrl+Shift+W / Ctrl+Shift+E : Νέο TXT / Word / Excel\r\n" +
+                "• Ctrl+B / Ctrl+I / Ctrl+U : Έντονα / Πλάγια / Υπογράμμιση (Word)\r\n" +
+                "• Τύποι Excel : =SUM(), =AVERAGE(), =MIN(), =MAX(), =COUNT(), =IF()\r\n" +
+                "• Ctrl+F / Ctrl+H : Εύρεση & Αντικατάσταση (Text / Word / Excel)\r\n" +
+                "• Ctrl+T : Πάντα στην κορυφή (Pin) · Ctrl + Ροδέλα : Zoom",
                 "Σχετικά — NillyNote Pro", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
@@ -2136,22 +3696,85 @@ namespace NillyNotePro
         {
             NoteTab t = ActiveTab;
             if (t == null) return;
+
+            if (t.Kind == DocKind.Sheet && t.Workbook != null && _grid != null)
+            {
+                SheetData sh = t.Workbook.ActiveSheet;
+                int r = _grid.CurrentCell != null ? _grid.CurrentCell.RowIndex : 0;
+                int c = _grid.CurrentCell != null ? _grid.CurrentCell.ColumnIndex : 0;
+                _lblPos.Text = OfficeFormat.ColIndexToName(c) + (r + 1);
+
+                // Live Excel-style selection summary (Sum / Avg / Count) when >1 cell selected
+                if (_grid.SelectedCells.Count > 1)
+                {
+                    double sum = 0;
+                    int numCnt = 0, nonEmpty = 0;
+                    for (int i = 0; i < _grid.SelectedCells.Count; i++)
+                    {
+                        string v = sh.GetDisplayOrRaw(_grid.SelectedCells[i].RowIndex, _grid.SelectedCells[i].ColumnIndex);
+                        if (!string.IsNullOrWhiteSpace(v))
+                        {
+                            nonEmpty++;
+                            double d;
+                            if (OfficeFormat.TryParseNumber(v, out d)) { sum += d; numCnt++; }
+                        }
+                    }
+                    if (numCnt > 0)
+                        _lblStats.Text = "Άθροισμα: " + OfficeFormat.FormatNumber(sum) + " · Μ.Ο.: " + OfficeFormat.FormatNumber(sum / numCnt) + " · Πλήθος: " + nonEmpty;
+                    else
+                        _lblStats.Text = "Επιλογή: " + _grid.SelectedCells.Count + " κελιά (" + nonEmpty + " με τιμή)";
+                }
+                else
+                {
+                    _lblStats.Text = sh.Name + " · " + sh.MaxRow + " γρ. × " + sh.MaxCol + " στ. · " + t.Workbook.Sheets.Count + " φύλλα";
+                }
+                _lblEol.Text = "XLSX";
+                _lblEnc.Text = "Excel";
+                _lblZoom.Text = _zoomPercent + "%";
+                return;
+            }
+
+            if (t.Kind == DocKind.Word && _rtfEditor != null)
+            {
+                int posW = _rtfEditor.SelectionStart;
+                int lineW = _rtfEditor.GetLineFromCharIndex(posW);
+                int lineStartW = _rtfEditor.GetFirstCharIndexFromLine(lineW);
+                int colW = Math.Max(1, posW - lineStartW + 1);
+                _lblPos.Text = "Γρ " + (lineW + 1) + ", Στ " + colW;
+
+                int ww, cw, lw;
+                if (_rtfEditor.SelectionLength > 0)
+                {
+                    TextUtils.CountStats(_rtfEditor.SelectedText, out ww, out cw, out lw);
+                    _lblStats.Text = "Επιλογή: " + ww + " λέξεις · " + cw + " χαρ.";
+                }
+                else
+                {
+                    TextUtils.CountStats(_rtfEditor.Text, out ww, out cw, out lw);
+                    _lblStats.Text = ww + " λέξεις · " + cw + " χαρ. · " + lw + " παρ.";
+                }
+                _lblEol.Text = "DOCX";
+                _lblEnc.Text = "Word";
+                _lblZoom.Text = _zoomPercent + "%";
+                return;
+            }
+
             int pos = _editor.SelectionStart;
             int lineIdx = _editor.GetLineFromCharIndex(pos);
             int lineStart = _editor.GetFirstCharIndexFromLine(lineIdx);
             int col = Math.Max(1, pos - lineStart + 1);
             _lblPos.Text = "Γρ " + (lineIdx + 1) + ", Στ " + col;
 
-            int w, c, l;
+            int w, cc, l;
             if (_editor.SelectionLength > 0)
             {
-                TextUtils.CountStats(_editor.SelectedText, out w, out c, out l);
-                _lblStats.Text = "Επιλογή: " + w + " λέξεις · " + c + " χαρ.";
+                TextUtils.CountStats(_editor.SelectedText, out w, out cc, out l);
+                _lblStats.Text = "Επιλογή: " + w + " λέξεις · " + cc + " χαρ.";
             }
             else
             {
-                TextUtils.CountStats(_editor.Text, out w, out c, out l);
-                _lblStats.Text = w + " λέξεις · " + c + " χαρ. · " + l + " γρ.";
+                TextUtils.CountStats(_editor.Text, out w, out cc, out l);
+                _lblStats.Text = w + " λέξεις · " + cc + " χαρ. · " + l + " γρ.";
             }
             _lblEol.Text = t.LineEnding;
             _lblEnc.Text = t.EncodingName;
@@ -2301,21 +3924,37 @@ namespace NillyNotePro
                 {
                     NoteTab t = _tabs[i];
                     string draftFile = "";
+                    string kindTag = (t.Kind == DocKind.Word) ? "W" : (t.Kind == DocKind.Sheet ? "S" : "T");
                     if (string.IsNullOrEmpty(t.FilePath) || t.IsDirty)
                     {
-                        draftFile = Path.Combine(_draftsDir, "tab_" + t.Id + ".txt");
-                        File.WriteAllText(draftFile, t.Content ?? "", new UTF8Encoding(false));
-                        keepDrafts.Add(draftFile);
+                        if (t.Kind == DocKind.Word && !string.IsNullOrEmpty(t.RtfContent))
+                        {
+                            draftFile = Path.Combine(_draftsDir, "tab_" + t.Id + ".rtf");
+                            File.WriteAllText(draftFile, t.RtfContent, new UTF8Encoding(false));
+                            keepDrafts.Add(draftFile);
+                        }
+                        else if (t.Kind == DocKind.Sheet && t.Workbook != null)
+                        {
+                            draftFile = Path.Combine(_draftsDir, "tab_" + t.Id + ".xlsx");
+                            SheetEngine.SaveWorkbook(draftFile, t.Workbook);
+                            keepDrafts.Add(draftFile);
+                        }
+                        else
+                        {
+                            draftFile = Path.Combine(_draftsDir, "tab_" + t.Id + ".txt");
+                            File.WriteAllText(draftFile, t.Content ?? "", new UTF8Encoding(false));
+                            keepDrafts.Add(draftFile);
+                        }
                     }
-                    // Tab line: Tab=Id|Encoding|LineEnding|SelStart|IsDirty|FilePath|DraftFile
-                    sb.AppendLine(string.Format("Tab={0}|{1}|{2}|{3}|{4}|{5}|{6}",
+                    // Tab line: Tab=Id|Encoding|LineEnding|SelStart|IsDirty|FilePath|DraftFile|Kind
+                    sb.AppendLine(string.Format("Tab={0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}",
                         t.Id, t.EncodingName, t.LineEnding, t.SelStart, t.IsDirty ? "1" : "0",
-                        t.FilePath ?? "", draftFile));
+                        t.FilePath ?? "", draftFile, kindTag));
                 }
                 File.WriteAllText(_settingsPath, sb.ToString(), new UTF8Encoding(false));
 
                 // Clean stale draft files
-                foreach (string f in Directory.GetFiles(_draftsDir, "tab_*.txt"))
+                foreach (string f in Directory.GetFiles(_draftsDir, "tab_*.*"))
                     if (!keepDrafts.Contains(f)) { try { File.Delete(f); } catch { } }
             }
             catch { }
@@ -2341,6 +3980,69 @@ namespace NillyNotePro
                         bool dirty = (p[4] == "1");
                         string fp = p[5];
                         string draft = p[6];
+                        string kindTag = p.Length >= 8 ? p[7] : "T";
+                        DocKind kind = (kindTag == "W") ? DocKind.Word : (kindTag == "S" ? DocKind.Sheet : OfficeFormat.DetectKind(fp));
+
+                        if (kind == DocKind.Word)
+                        {
+                            NoteTab wt = new NoteTab();
+                            wt.Id = string.IsNullOrEmpty(id) ? wt.Id : id;
+                            wt.Kind = DocKind.Word;
+                            wt.FilePath = (!string.IsNullOrEmpty(fp) && File.Exists(fp)) ? fp : null;
+                            if (dirty && !string.IsNullOrEmpty(draft) && File.Exists(draft))
+                            {
+                                wt.RtfContent = File.ReadAllText(draft, Encoding.UTF8);
+                                wt.IsDirty = true;
+                            }
+                            else if (wt.FilePath != null)
+                            {
+                                EnsureWordControls();
+                                bool prev = _switching; _switching = true;
+                                try
+                                {
+                                    WordEngine.LoadIntoRichTextBox(wt.FilePath, _rtfEditor, WordCanvasFg(), "Calibri", 11f);
+                                    wt.RtfContent = _rtfEditor.Rtf;
+                                    wt.SavedRtf = wt.RtfContent;
+                                    wt.Content = _rtfEditor.Text;
+                                }
+                                finally { _switching = prev; }
+                            }
+                            else if (!string.IsNullOrEmpty(draft) && File.Exists(draft))
+                            {
+                                wt.RtfContent = File.ReadAllText(draft, Encoding.UTF8);
+                                wt.IsDirty = false;
+                            }
+                            else continue;
+                            wt.SelStart = sel;
+                            _tabs.Add(wt);
+                            continue;
+                        }
+
+                        if (kind == DocKind.Sheet)
+                        {
+                            NoteTab st = new NoteTab();
+                            st.Id = string.IsNullOrEmpty(id) ? st.Id : id;
+                            st.Kind = DocKind.Sheet;
+                            st.FilePath = (!string.IsNullOrEmpty(fp) && File.Exists(fp)) ? fp : null;
+                            if (dirty && !string.IsNullOrEmpty(draft) && File.Exists(draft))
+                            {
+                                st.Workbook = SheetEngine.LoadWorkbook(draft);
+                                st.IsDirty = true;
+                            }
+                            else if (st.FilePath != null)
+                            {
+                                st.Workbook = SheetEngine.LoadWorkbook(st.FilePath);
+                                st.IsDirty = false;
+                            }
+                            else if (!string.IsNullOrEmpty(draft) && File.Exists(draft))
+                            {
+                                st.Workbook = SheetEngine.LoadWorkbook(draft);
+                                st.IsDirty = false;
+                            }
+                            else continue;
+                            _tabs.Add(st);
+                            continue;
+                        }
 
                         string content = "";
                         string savedContent = "";
@@ -2363,6 +4065,7 @@ namespace NillyNotePro
 
                         NoteTab t = new NoteTab();
                         t.Id = string.IsNullOrEmpty(id) ? t.Id : id;
+                        t.Kind = DocKind.Text;
                         t.FilePath = string.IsNullOrEmpty(fp) ? null : fp;
                         t.Content = content;
                         t.SavedContent = savedContent;
@@ -2391,11 +4094,15 @@ namespace NillyNotePro
         {
             try
             {
-                string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
-                if (files != null)
+                string[] raw = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (raw != null && raw.Length > 0)
                 {
-                    for (int i = 0; i < files.Length; i++)
-                        if (File.Exists(files[i])) OpenOrCreateFilePath(files[i]);
+                    string[] files = (string[])raw.Clone();
+                    BeginInvoke((Action)delegate
+                    {
+                        for (int i = 0; i < files.Length; i++)
+                            if (File.Exists(files[i])) OpenOrCreateFilePath(files[i]);
+                    });
                 }
             }
             catch { }
@@ -2557,13 +4264,90 @@ namespace NillyNotePro
                 sb.AppendLine("STATS_OK=" + (w == 4 && ln == 2));
                 sb.AppendLine("CHECKLIST_OK=" + (chk == "☐ Αγορά χαρτιού"));
 
-                // 3. UI Form + Multi-Tab + Theme Switch + RAM check
+                // 3. Word (DOCX, RTF, ODT) & Excel (XLSX, ODS, CSV + Formulas) zero-DLL round-trip tests
+                string officeTmp = Path.Combine(Path.GetTempPath(), "nillynote_office_smoke_" + Guid.NewGuid().ToString("N").Substring(0, 6));
+                Directory.CreateDirectory(officeTmp);
+                try
+                {
+                    // 3a. Word DOCX + RTF + ODT round-trip (Greek UTF-8 + Bold)
+                    string docxPath = Path.Combine(officeTmp, "test_word.docx");
+                    string rtfPath = Path.Combine(officeTmp, "test_word.rtf");
+                    string odtPath = Path.Combine(officeTmp, "test_word.odt");
+                    using (RichTextBox rtbW = new RichTextBox())
+                    {
+                        rtbW.BackColor = Color.White; rtbW.ForeColor = Color.Black;
+                        rtbW.Font = new Font("Calibri", 11f);
+                        rtbW.SelectionFont = new Font("Calibri", 16f, FontStyle.Bold);
+                        rtbW.AppendText("Προσφορά Nilly graphics\n");
+                        rtbW.SelectionFont = new Font("Calibri", 11f, FontStyle.Regular);
+                        rtbW.AppendText("Δοκιμαστικό κείμενο Word UTF-8 OK.");
+                        WordEngine.SaveFromRichTextBox(docxPath, rtbW, Color.Black);
+                        WordEngine.SaveFromRichTextBox(rtfPath, rtbW, Color.Black);
+                        WordEngine.SaveFromRichTextBox(odtPath, rtbW, Color.Black);
+                    }
+                    bool docxOk = false, rtfOk = false, odtOk = false;
+                    using (RichTextBox rtbR = new RichTextBox())
+                    {
+                        rtbR.BackColor = Color.White; rtbR.ForeColor = Color.Black;
+                        WordEngine.LoadIntoRichTextBox(docxPath, rtbR, Color.Black, "Calibri", 11f);
+                        docxOk = rtbR.Text.Contains("Προσφορά Nilly graphics") && rtbR.Text.Contains("Word UTF-8 OK.");
+                        WordEngine.LoadIntoRichTextBox(rtfPath, rtbR, Color.Black, "Calibri", 11f);
+                        rtfOk = rtbR.Text.Contains("Προσφορά Nilly graphics");
+                        WordEngine.LoadIntoRichTextBox(odtPath, rtbR, Color.Black, "Calibri", 11f);
+                        odtOk = rtbR.Text.Contains("Προσφορά Nilly graphics");
+                    }
+                    sb.AppendLine("WORD_DOCX_OK=" + docxOk + " | WORD_RTF_OK=" + rtfOk + " | WORD_ODT_OK=" + odtOk);
+                    if (!docxOk || !rtfOk || !odtOk) throw new InvalidDataException("Word round-trip failed.");
+
+                    // 3b. Excel XLSX + ODS + CSV + Multi-sheet Formula round-trip
+                    WorkbookData wb = new WorkbookData();
+                    SheetData s1 = new SheetData("Τιμολόγια");
+                    s1.SetRaw(0, 0, "Είδος"); s1.SetRaw(0, 1, "Ποσό");
+                    s1.SetRaw(1, 0, "Λογότυπο"); s1.SetRaw(1, 1, "250");
+                    s1.SetRaw(2, 0, "Κάρτες"); s1.SetRaw(2, 1, "75.5");
+                    s1.SetRaw(3, 0, "Σύνολο"); s1.SetRaw(3, 1, "=SUM(B2:B3)");
+                    s1.SetRaw(4, 0, "Μέσος Όρος"); s1.SetRaw(4, 1, "=AVERAGE(B2:B3)");
+                    s1.SetRaw(5, 0, "Έλεγχος"); s1.SetRaw(5, 1, "=IF(B4>300,\"OK\",\"LOW\")");
+                    wb.Sheets.Add(s1);
+                    SheetData s2 = new SheetData("Σύνοψη");
+                    s2.SetRaw(0, 0, "Από Τιμολόγια"); s2.SetRaw(0, 1, "=Τιμολόγια!B4*1.24");
+                    wb.Sheets.Add(s2);
+
+                    string xlsxPath = Path.Combine(officeTmp, "test_excel.xlsx");
+                    string odsPath = Path.Combine(officeTmp, "test_excel.ods");
+                    string csvPath = Path.Combine(officeTmp, "test_excel.csv");
+                    SheetEngine.SaveWorkbook(xlsxPath, wb);
+                    SheetEngine.SaveWorkbook(odsPath, wb);
+                    SheetEngine.SaveWorkbook(csvPath, wb);
+
+                    WorkbookData wbX = SheetEngine.LoadWorkbook(xlsxPath);
+                    WorkbookData wbO = SheetEngine.LoadWorkbook(odsPath);
+                    WorkbookData wbC = SheetEngine.LoadWorkbook(csvPath);
+
+                    bool xlsxOk = wbX.Sheets.Count == 2 &&
+                        wbX.Sheets[0].GetRaw(3, 1) == "=SUM(B2:B3)" &&
+                        wbX.Sheets[0].GetDisplayOrRaw(3, 1) == "325.5" &&
+                        wbX.Sheets[0].GetDisplayOrRaw(4, 1) == "162.75" &&
+                        wbX.Sheets[0].GetDisplayOrRaw(5, 1) == "OK" &&
+                        wbX.Sheets[1].GetDisplayOrRaw(0, 1) == "403.62";
+                    bool odsOk = wbO.Sheets.Count == 2 && wbO.Sheets[0].GetDisplayOrRaw(1, 0) == "Λογότυπο";
+                    bool csvOk = wbC.Sheets.Count == 1 && wbC.Sheets[0].GetDisplayOrRaw(3, 1) == "325.5";
+
+                    sb.AppendLine("EXCEL_XLSX_OK=" + xlsxOk + " | EXCEL_ODS_OK=" + odsOk + " | EXCEL_CSV_OK=" + csvOk);
+                    if (!xlsxOk || !odsOk || !csvOk) throw new InvalidDataException("Excel round-trip failed.");
+                }
+                finally { try { Directory.Delete(officeTmp, true); } catch { } }
+
+                // 4. UI Form + Multi-Tab (Text + Word + Excel) + RAM check
                 using (MainForm form = new MainForm(null, true))
                 {
                     form.Show();
                     form.CreateNewTab(null, "Δεύτερη καρτέλα δοκιμής", true);
+                    form.CreateNewWordTab(null, true);
+                    form.CreateNewSheetTab(null, null, true);
                     form.SwitchToTab(0);
                     Application.DoEvents();
+                    Native.TrimMemory();
                     long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);
                     sb.AppendLine("WINDOW_OPENED_OK=" + form.IsHandleCreated);
                     sb.AppendLine("WORKING_SET_MB=" + ramMb);

@@ -1,7 +1,7 @@
-# NillyNote Pro — Ultra-Light Native Windows 11 Pro Notepad
+# NillyNote Pro — Ultra-Light Native Notepad + Word & Excel Basics
 
-> **Πανάλαφρο (`~74 KB`!), 100% Native Σημειωματάριο Windows 11 σε Pro έκδοση.**
-> **Αντικαθιστά το Windows Notepad (`18 MB`) με μόλις `0.07 MB` (~247× ελαφρύτερο!), `0 MB` background RAM, αυθεντικό καθαρό design με Καρτέλες, Αυτόματη Επαναφορά και Pro εργαλεία κειμένου!**
+> **Πανάλαφρο (`~207 KB` EXE / `~80 KB` ZIP!), 100% Native Σημειωματάριο + Βασικό Word & Excel για Windows 10/11.**
+> **Αντικαθιστά Notepad + Microsoft Word/Excel για καθημερινή χρήση (`>3 GB` Office) με μόλις `0.2 MB`, `0 MB` background RAM, `0` εξωτερικά DLLs, Καρτέλες, Word (`.docx`/`.rtf`/`.odt`/`.doc`), Excel (`.xlsx`/`.xls`/`.ods`/`.csv`) με τύπους (`=SUM`, `=AVERAGE`, `=IF` κ.ά.) και Pro εργαλεία κειμένου!**
 >
 > **created by [Nilly graphics (Sotiris Christos)](https://nillygraphics.com/)**
 
@@ -9,37 +9,44 @@
 
 ## Σύγκριση
 
-| Εφαρμογή | Μέγεθος στον δίσκο | Καρτέλες & Auto-Session | Pro Εργαλεία (Regex, Sort, Pin, Greeklish) | Background RAM | Zero-Admin Portable |
+| Εφαρμογή | Μέγεθος στον δίσκο | TXT + Word + Excel | Τύποι Excel & Πολλαπλά Φύλλα | Background RAM | Zero-Admin Portable |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| Windows 11 Notepad | **~18 MB** | Ναι | Όχι | 0 MB | Όχι (Store App) |
-| **NillyNote Pro** | **~74 KB (0.07 MB)** | **Ναι (αυτόματη επαναφορά)** | **Ναι (Ενσωματωμένα)** | **0 MB** | **Ναι (100% Portable)** |
+| Microsoft Office (Word + Excel) | **~3.5 GB** | Ναι | Ναι | 80–300 MB | Όχι (Συνδρομή) |
+| Windows 11 Notepad | **~18 MB** | Μόνο TXT | Όχι | 0 MB | Όχι (Store App) |
+| **NillyNote Pro v1.2.0** | **~207 KB (0.2 MB)** | **Ναι (DOCX/RTF/ODT/DOC + XLSX/XLS/ODS/CSV)** | **Ναι (Ενσωματωμένο Engine)** | **0 MB** | **Ναι (100% Portable)** |
 
 ---
 
-## Δυνατότητες (Απλό όπως το Windows 11 Notepad — Εξελιγμένο σε Pro)
+## Δυνατότητες (Notepad + Office-Friendly Word & Excel — Zero DLLs)
 
+- **Word Mode (`.docx` R/W · `.rtf` R/W · `.odt` R/W · `.doc` Ανάγνωση):**
+  - Καθαρή μπάρα μορφοποίησης Office: Γραμματοσειρά, Μέγεθος, **B / I / U / S**, Τίτλοι **H1 / H2 / Κανονικό**, Στοίχιση (Αριστερά / Κέντρο / Δεξιά), **Λίστα με κουκκίδες**, Χρώμα κειμένου, Εισαγωγή Πίνακα και εναλλαγή **Λευκού / Σκούρου χαρτιού**.
+  - Ανοίγει και αποθηκεύει πραγματικά `.docx`, `.rtf` και `.odt` (συμβατά με Microsoft Word / LibreOffice / Google Docs), και διαβάζει και παλιά `.doc` χωρίς εγκατεστημένο Office.
+- **Excel Mode (`.xlsx` R/W · `.csv`/`.tsv` R/W · `.ods` R/W · `.xls` Ανάγνωση):**
+  - Virtual Grid υψηλής ταχύτητας με μπάρα τύπων **`fx`**, πολλαπλά φύλλα εργασίας (sheet tabs), **Σ AutoSum**, προσθήκη/διαγραφή γραμμών & στηλών, ταξινόμηση **Α→Ω / Ω→Α**, αυτόματο πλάτος στηλών, Copy/Paste συμβατό με Excel και live `Άθροισμα · Μ.Ο. · Πλήθος` στη γραμμή κατάστασης.
+  - Ενσωματωμένη μηχανή τύπων: `=SUM()`, `=AVERAGE()`, `=MIN()`, `=MAX()`, `=COUNT()`, `=COUNTA()`, `=IF()`, `=ROUND()`, `=ABS()`, `=SUMIF()`, `=COUNTIF()`, `=CONCAT()`, αναφορές μεταξύ φύλλων κ.ά.
 - **Αυθεντικό καθαρό Windows 11 Interface με Καρτέλες:**
   - **Dark & Light Mode** με 1 κλικ + αυτόματο **Dark Titlebar** στα Windows 10/11.
-  - Καθαρές καρτέλες με ένδειξη αλλαγών (`●`), κλείσιμο με μεσαίο κλικ, `+` για νέα καρτέλα (`Ctrl+N`) και δεξί κλικ μενού (αντιγραφή διαδρομής, άνοιγμα φακέλου, κλείσιμο άλλων).
-  - **Single-Instance Multi-Tab:** Κάθε `.txt` που ανοίγεις από τον Explorer ανοίγει αμέσως ως νέα καρτέλα στο ίδιο παράθυρο (+ Drag & Drop).
+  - Χρωματιστές ενδείξεις καρτελών (Πορτοκαλί = Σημείωση, Μπλε = Word, Πράσινο = Excel) + **Single-Instance Multi-Tab** + Drag & Drop.
+  - **Lazy Loading**: όταν δουλεύεις μόνο απλό `.txt`, τα Word & Excel controls δεν φορτώνονται καν στη μνήμη!
 - **Αυτόματη Επαναφορά Συνεδρίας:**
-  - Αποθηκεύει αυτόματα τη συνεδρία και τις πρόχειρες σημειώσεις (drafts), ώστε να μπορείς να τις επαναφέρεις όταν ανοίξεις ξανά την εφαρμογή.
+  - Αποθηκεύει αυτόματα τη συνεδρία και τα drafts (TXT, Word & Excel), ώστε να επανέρχονται όταν ανοίξεις ξανά την εφαρμογή.
 - **Pro Παραγωγικότητα χωρίς φόρτωμα UI:**
   - **100-step Multi-Level Undo / Redo** (`Ctrl+Z` / `Ctrl+Y`) + σωστό **`Ctrl+Backspace`** διαγραφής λέξης.
-  - **Inline Find & Replace (`Ctrl+F` / `Ctrl+H`)** με μετρητή αποτελεσμάτων, Case-Sensitive (`Aa`) & **Regex (`.*`)**.
+  - **Ενιαίο Inline Find & Replace (`Ctrl+F` / `Ctrl+H`)** για **Text, Word ΚΑΙ κελιά Excel**, με Case-Sensitive (`Aa`) & **Regex (`.*`)**.
   - **Καρφίτσωμα επάνω — Always on Top (`Ctrl+T`)** & **Διαφάνεια παραθύρου (`100%` / `90%` / `80%`)**.
-  - **Live Status Bar:** Θέση (`Γρ, Στ` με κλικ για `Ctrl+G`), **Λέξεις · Χαρακτήρες · Γραμμές** (και για επιλογή!), Zoom (`Ctrl + Ροδέλα`), εναλλαγή `CRLF`/`LF` και `UTF-8`/`Win-1253`.
-  - **Μενού «Εργαλεία Pro»:** Ημερομηνία/Ώρα (`F5`), **Checklist `☐`/`☑` (`Ctrl+L`)**, Ταξινόμηση Α→Ω / Ω→Α, Αφαίρεση Διπλότυπων, Αφαίρεση Κενών, Trim, ΚΕΦΑΛΑΙΑ/πεζά, **Ελληνικά → Greeklish**, **SEO Slug**, **JSON Format/Minify**, **Quick Diff** (σύγκριση 2 καρτελών), **Άνοιγμα Link / Αναζήτηση Google** & Εκτύπωση (`Ctrl+P`).
-  - **Πλήρης αυτόματη ανίχνευση Ελληνικών:** `UTF-8`, `UTF-8 BOM`, `UTF-16` και παλιά ελληνικά `Windows-1253` χωρίς ποτέ αλαμπουρνέζικα.
+  - **Live Status Bar:** Θέση (`Γρ, Στ` ή κελί `A1`), **Λέξεις · Χαρακτήρες · Γραμμές** / **Άθροισμα · Μ.Ο.**, Zoom (`Ctrl + Ροδέλα`), εναλλαγή `CRLF`/`LF` και `UTF-8`/`Win-1253`.
+  - **Μενού «Εργαλεία Pro»:** Ημερομηνία/Ώρα (`F5`), **Checklist `☐`/`☑` (`Ctrl+L`)**, Ταξινόμηση Α→Ω / Ω→Α, Αφαίρεση Διπλότυπων, Αφαίρεση Κενών, Trim, ΚΕΦΑΛΑΙΑ/πεζά, **Ελληνικά → Greeklish**, **SEO Slug**, **JSON Format/Minify**, **Quick Diff**, **Άνοιγμα Link / Αναζήτηση Google** & Εκτύπωση (`Ctrl+P` και για πίνακες Excel!).
+  - **Πλήρης αυτόματη ανίχνευση Ελληνικών:** `UTF-8`, `UTF-8 BOM`, `UTF-16` και παλιά ελληνικά `Windows-1253`.
 
 ---
 
 ## Εγκατάσταση σε ΟΠΟΙΟΔΗΠΟΤΕ Windows 10/11 PC (100% Portable · Χωρίς Admin)
 
-1. Κατέβασε το **`NillyNote-Pro-v1.0-Portable.zip`** και αποσυμπίεσέ το όπου θες (π.χ. `C:\Tools\NillyNotePro`).
+1. Κατέβασε το **`NillyNote-Pro-v1.2.0-Portable.zip`** και αποσυμπίεσέ το όπου θες (π.χ. `C:\Tools\NillyNotePro`).
 2. Τρέξε με διπλό κλικ το **`Install_NillyNotePro.bat`** *(δεν απαιτεί δικαιώματα Administrator!)*.
-   - Μεταγλωττίζει αυτόματα το 100% native **`NillyNotePro.exe` (~74 KB)** με τον ενσωματωμένο `.NET` compiler των Windows (0 εξωτερικά DLLs / 0 downloads).
-   - Καταχωρίζει 16 τύπους αρχείων κειμένου ως επιλογές «Άνοιγμα με» (`.txt`, `.log`, `.md`, `.srt`, `.ini`, `.csv` κ.λπ.), δεξί κλικ Explorer και συντομεύσεις σε Desktop & Start Menu.
+   - Μεταγλωττίζει αυτόματα το 100% native **`NillyNotePro.exe` (~207 KB)** με τον ενσωματωμένο `.NET` compiler των Windows (0 εξωτερικά DLLs / 0 downloads).
+   - Καταχωρίζει **23 τύπους αρχείων** (`.txt`, `.md`, `.log`, `.docx`, `.rtf`, `.odt`, `.doc`, `.xlsx`, `.xls`, `.ods`, `.csv`, `.tsv` κ.λπ.), δεξί κλικ Explorer και συντομεύσεις σε Desktop & Start Menu.
 
 ### Απεγκατάσταση
 Τρέξε το **`Uninstall_NillyNotePro.bat`** — αφαιρεί καθαρά όλες τις εγγραφές και συντομεύσεις χωρίς να αγγίξει κανένα αρχείο σου.

@@ -22,20 +22,23 @@ Write-Host ''
 # 1. Unblock files if extracted from GitHub Portable ZIP
 Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 
-# 2. Auto-compile NillyNotePro.exe if missing or older than source
-$needBuild = (-not (Test-Path $exePath)) -or ((Test-Path $srcPath) -and ((Get-Item $srcPath).LastWriteTimeUtc -gt (Get-Item $exePath).LastWriteTimeUtc))
+# 2. Auto-compile NillyNotePro.exe if missing or older than any desktop\*.cs source
+$csFiles = @(Get-ChildItem -Path (Join-Path $root 'desktop') -Filter '*.cs' -ErrorAction SilentlyContinue | Sort-Object Name)
+$newestSrc = ($csFiles | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+$needBuild = (-not (Test-Path $exePath)) -or ($newestSrc -and ($newestSrc.LastWriteTimeUtc -gt (Get-Item $exePath).LastWriteTimeUtc))
 if ($needBuild) {
     $fxDir = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
     if (-not (Test-Path "$fxDir\csc.exe")) { $fxDir = 'C:\Windows\Microsoft.NET\Framework\v4.0.30319' }
     $csc = Join-Path $fxDir 'csc.exe'
     if (-not (Test-Path $csc)) { throw 'Δεν βρέθηκε ο .NET Framework 4.x C# compiler (csc.exe).' }
-    Write-Host '  [1/3] Μεταγλώττιση NillyNotePro.exe (100% Native Windows 11 Pro Notepad)...' -ForegroundColor Yellow
+    Write-Host '  [1/3] Μεταγλώττιση NillyNotePro.exe (Notepad + Word & Excel Basics · 0 DLLs)...' -ForegroundColor Yellow
     $cscArgs = @(
-        '/nologo', '/target:winexe', '/optimize+', '/utf8output', '/platform:anycpu', "/out:$exePath",
-        '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll'
+        '/nologo', '/target:winexe', '/optimize+', '/debug-', '/filealign:512', '/utf8output', '/platform:anycpu', "/out:$exePath",
+        '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
+        '/r:System.Xml.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll'
     )
     if (Test-Path $icoPath) { $cscArgs += "/win32icon:$icoPath" }
-    $cscArgs += $srcPath
+    foreach ($f in $csFiles) { $cscArgs += $f.FullName }
     & $csc @cscArgs
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exePath)) {
         throw "Αποτυχία μεταγλώττισης NillyNotePro.exe (exit $LASTEXITCODE)"
@@ -45,16 +48,20 @@ if ($needBuild) {
     Write-Host '  [1/3] NillyNotePro.exe έτοιμο.' -ForegroundColor Green
 }
 
-# 3. Safe Text & Notes File Associations (Zero Admin · HKCU)
-#    Strictly safe text formats ONLY (NEVER executable scripts like .bat/.cmd/.vbs/.reg!)
-Write-Host '  [2/3] Εγγραφή τύπων αρχείων κειμένου & Default Apps (Zero Admin)...' -ForegroundColor Yellow
+# 3. Safe Text, Word & Excel File Associations (Zero Admin · HKCU)
+#    Strictly safe document formats ONLY (NEVER executable scripts like .bat/.cmd/.vbs/.reg!)
+Write-Host '  [2/3] Εγγραφή τύπων αρχείων κειμένου, Word & Excel (Zero Admin)...' -ForegroundColor Yellow
 $iconVal = if (Test-Path $icoPath) { "$icoPath,0" } else { "$exePath,0" }
 $progId = 'NillyNotePro.Document'
-$exts = @('.txt', '.log', '.nfo', '.md', '.markdown', '.srt', '.sub', '.csv', '.tsv', '.ini', '.cfg', '.conf', '.env', '.cue', '.m3u', '.m3u8')
+$exts = @(
+    '.txt', '.log', '.nfo', '.md', '.markdown', '.srt', '.sub', '.ini', '.cfg', '.conf', '.env', '.cue', '.m3u', '.m3u8',
+    '.docx', '.rtf', '.odt', '.doc',
+    '.xlsx', '.xls', '.ods', '.csv', '.tsv'
+)
 
 New-Item -Path "HKCU:\Software\Classes\$progId\DefaultIcon" -Force | Out-Null
 New-Item -Path "HKCU:\Software\Classes\$progId\shell\open\command" -Force | Out-Null
-Set-ItemProperty -Path "HKCU:\Software\Classes\$progId" -Name '(Default)' -Value 'NillyNote Pro Text Document'
+Set-ItemProperty -Path "HKCU:\Software\Classes\$progId" -Name '(Default)' -Value 'NillyNote Pro Document'
 Set-ItemProperty -Path "HKCU:\Software\Classes\$progId\DefaultIcon" -Name '(Default)' -Value $iconVal
 Set-ItemProperty -Path "HKCU:\Software\Classes\$progId\shell\open\command" -Name '(Default)' -Value "`"$exePath`" `"%1`""
 
@@ -69,7 +76,7 @@ Set-ItemProperty -Path "$appKey\shell\open\command" -Name '(Default)' -Value "`"
 $capBase = 'HKCU:\Software\Nilly graphics\NillyNotePro\Capabilities'
 New-Item -Path "$capBase\FileAssociations" -Force | Out-Null
 New-ItemProperty -Path $capBase -Name 'ApplicationName' -Value 'NillyNote Pro' -PropertyType String -Force | Out-Null
-New-ItemProperty -Path $capBase -Name 'ApplicationDescription' -Value 'Ultra-Light Windows 11 Pro Notepad (Tabs, Auto-Session, Pin & Text Tools) by Nilly graphics' -PropertyType String -Force | Out-Null
+New-ItemProperty -Path $capBase -Name 'ApplicationDescription' -Value 'Ultra-Light Notepad + Word & Excel Basics (TXT, DOCX, RTF, ODT, DOC, XLSX, XLS, ODS, CSV) by Nilly graphics' -PropertyType String -Force | Out-Null
 
 foreach ($ext in $exts) {
     New-Item -Path "HKCU:\Software\Classes\$ext\OpenWithProgids" -Force | Out-Null
@@ -81,11 +88,17 @@ foreach ($ext in $exts) {
 New-Item -Path 'HKCU:\Software\RegisteredApplications' -Force | Out-Null
 New-ItemProperty -Path 'HKCU:\Software\RegisteredApplications' -Name 'NillyNote Pro' -Value 'Software\Nilly graphics\NillyNotePro\Capabilities' -PropertyType String -Force | Out-Null
 
-# Explorer right-click menu on files: "Άνοιγμα με NillyNote Pro" (via reg.exe so literal '*' is never expanded as wildcard!)
-& reg.exe add "HKCU\Software\Classes\*\shell\NillyNotePro" /ve /t REG_SZ /d "Άνοιγμα με NillyNote Pro" /f | Out-Null
-& reg.exe add "HKCU\Software\Classes\*\shell\NillyNotePro" /v "Icon" /t REG_SZ /d "$iconVal" /f | Out-Null
-& reg.exe add "HKCU\Software\Classes\*\shell\NillyNotePro\command" /ve /t REG_SZ /d "`"$exePath`" `"%1`"" /f | Out-Null
-Write-Host ("        OK -> Εγγράφηκαν " + $exts.Count + " formats κειμένου & δεξί κλικ Explorer!") -ForegroundColor Green
+# Explorer right-click menu on files: "Άνοιγμα με NillyNote Pro" (via .NET Registry API so literal '*' never expands & quotes stay intact!)
+$ctxKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classes\*\shell\NillyNotePro')
+try {
+    $ctxKey.SetValue('', 'Άνοιγμα με NillyNote Pro', [Microsoft.Win32.RegistryValueKind]::String)
+    $ctxKey.SetValue('Icon', $iconVal, [Microsoft.Win32.RegistryValueKind]::String)
+} finally { $ctxKey.Close() }
+$ctxCmdKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classes\*\shell\NillyNotePro\command')
+try {
+    $ctxCmdKey.SetValue('', "`"$exePath`" `"%1`"", [Microsoft.Win32.RegistryValueKind]::String)
+} finally { $ctxCmdKey.Close() }
+Write-Host ("        OK -> Εγγράφηκαν " + $exts.Count + " formats (TXT, Word & Excel) & δεξί κλικ Explorer!") -ForegroundColor Green
 
 # 4. Desktop & Start Menu Shortcuts
 Write-Host '  [3/3] Δημιουργία συντομεύσεων (Επιφάνεια Εργασίας & Start Menu)...' -ForegroundColor Yellow

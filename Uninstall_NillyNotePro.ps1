@@ -15,7 +15,11 @@ $startLnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Nilly graphics
 if (Test-Path $desktopLnk) { Remove-Item $desktopLnk -Force }
 if (Test-Path $startLnk) { Remove-Item $startLnk -Force }
 
-$exts = @('.txt', '.log', '.nfo', '.md', '.markdown', '.srt', '.sub', '.csv', '.tsv', '.ini', '.cfg', '.conf', '.env', '.cue', '.m3u', '.m3u8')
+$exts = @(
+    '.txt', '.log', '.nfo', '.md', '.markdown', '.srt', '.sub', '.ini', '.cfg', '.conf', '.env', '.cue', '.m3u', '.m3u8',
+    '.docx', '.rtf', '.odt', '.doc',
+    '.xlsx', '.xls', '.ods', '.csv', '.tsv'
+)
 foreach ($ext in $exts) {
     Remove-ItemProperty -Path "HKCU:\Software\Classes\$ext\OpenWithProgids" -Name 'NillyNotePro.Document' -ErrorAction SilentlyContinue
 }
