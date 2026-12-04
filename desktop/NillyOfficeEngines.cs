@@ -30,6 +30,86 @@ namespace NillyNotePro
     {
         private static readonly string[] WordExts = new string[] { ".docx", ".rtf", ".odt", ".doc" };
         private static readonly string[] SheetExts = new string[] { ".xlsx", ".xls", ".ods", ".csv", ".tsv" };
+        private const int MaxInput = 32 * 1024 * 1024;
+        private const long MaxXml = 8L * 1024 * 1024;
+        private const long MaxExpanded = 96L * 1024 * 1024;
+
+        public static byte[] ReadOfficeBytes(string path)
+        {
+            using (FileStream stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (BinaryReader reader = new BinaryReader(stream))
+            {
+                if (stream.Length > MaxInput) throw new InvalidDataException("Μέγιστο μέγεθος εγγράφου: 32 MB.");
+                return reader.ReadBytes((int)stream.Length);
+            }
+        }
+
+        public static XmlReader OpenXml(ZipArchiveEntry entry, Stream stream)
+        {
+            if (entry.Length > MaxXml) throw new InvalidDataException("Το περιεχόμενο του εγγράφου είναι πολύ μεγάλο.");
+            return XmlReader.Create(stream, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = MaxXml
+            });
+        }
+
+        public static XmlDocument ReadXml(ZipArchiveEntry entry)
+        {
+            XmlDocument doc = new XmlDocument { XmlResolver = null };
+            using (Stream stream = entry.Open())
+            using (XmlReader reader = OpenXml(entry, stream)) doc.Load(reader);
+            return doc;
+        }
+
+        public static void CheckContainer(ZipArchive archive)
+        {
+            if (archive.Entries.Count > 1500) throw new InvalidDataException("Το έγγραφο έχει πάρα πολλά τμήματα.");
+            long total = 0;
+            HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ZipArchiveEntry entry in archive.Entries)
+            {
+                string path = entry.FullName.Replace('\\', '/');
+                if (!names.Add(path)) throw new InvalidDataException("Το έγγραφο έχει διπλές καταχωρίσεις.");
+                if (path.EndsWith("/vbaProject.bin", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Αρχεία με μακροεντολές δεν υποστηρίζονται.");
+                if (entry.Length < 0 || entry.Length > MaxExpanded - total)
+                    throw new InvalidDataException("Το αποσυμπιεσμένο έγγραφο υπερβαίνει το διαθέσιμο όριο.");
+                total += entry.Length;
+            }
+        }
+
+        public static void SaveAtomically(string path, Action<string> write)
+        {
+            string directory = Path.GetDirectoryName(path);
+            Directory.CreateDirectory(directory);
+            string tmp = Path.Combine(directory, ".nilly-" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (FileStream reserve = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+                write(tmp);
+                if (File.Exists(path)) File.Replace(tmp, path, null);
+                else File.Move(tmp, path);
+            }
+            finally { if (File.Exists(tmp)) { try { File.Delete(tmp); } catch { } } }
+        }
+
+        public static bool SamePath(string first, string second)
+        {
+            return !string.IsNullOrEmpty(first) && !string.IsNullOrEmpty(second) &&
+                string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static void CheckSaveTarget(NoteTab tab, string path)
+        {
+            if (tab.Kind == DocKind.Text) return;
+            if (SamePath(path, tab.ProtectedOfficePath))
+                throw new IOException("Το πρωτότυπο προστατεύεται. Διάλεξε διαφορετικό όνομα για το αντίγραφο.");
+            if (SamePath(path, tab.FilePath) && tab.LastDiskWriteUtc != DateTime.MinValue &&
+                (!File.Exists(path) || File.GetLastWriteTimeUtc(path) != tab.LastDiskWriteUtc))
+                throw new IOException("Το αρχείο άλλαξε εκτός NillyNote. Αποθήκευσε αντίγραφο με άλλο όνομα.");
+        }
 
         public static DocKind DetectKind(string path)
         {
@@ -78,16 +158,18 @@ namespace NillyNotePro
             if (i < cellRef.Length && cellRef[i] == '$') i++;
             int cStart = i;
             while (i < cellRef.Length && ((cellRef[i] >= 'A' && cellRef[i] <= 'Z') || (cellRef[i] >= 'a' && cellRef[i] <= 'z'))) i++;
-            if (i == cStart) return false;
+            if (i == cStart || i - cStart > 3) return false;
             string colPart = cellRef.Substring(cStart, i - cStart);
             if (i < cellRef.Length && cellRef[i] == '$') i++;
             int rStart = i;
             while (i < cellRef.Length && cellRef[i] >= '0' && cellRef[i] <= '9') i++;
             if (i == rStart || i != cellRef.Length) return false;
             int rVal;
-            if (!int.TryParse(cellRef.Substring(rStart), NumberStyles.Integer, CultureInfo.InvariantCulture, out rVal) || rVal <= 0)
+            if (!int.TryParse(cellRef.Substring(rStart), NumberStyles.Integer, CultureInfo.InvariantCulture, out rVal) ||
+                rVal <= 0 || rVal > 1048576)
                 return false;
             col = ColNameToIndex(colPart);
+            if (col >= 16384) return false;
             row = rVal - 1;
             return true;
         }
@@ -377,9 +459,19 @@ namespace NillyNotePro
 
             string raw = sh.GetRaw(row, col);
             if (string.IsNullOrEmpty(raw) || raw[0] != '=') return raw;
+            if (raw.Length > 1024) return "#ERR!";
+            int complex = 0;
+            bool quoted = false;
+            for (int i = 1; i < raw.Length; i++)
+            {
+                char ch = raw[i];
+                if (ch == '"') quoted = !quoted;
+                else if (!quoted && (ch == '(' || ch == '^' || ch == '+' || ch == '-') && ++complex > 48)
+                    return "#ERR!";
+            }
 
             string visitId = sh.Name + "!" + row + ":" + col;
-            if (visiting.Count > 40 || !visiting.Add(visitId)) return "#REF!";
+            if (visiting.Count >= 24 || !visiting.Add(visitId)) return "#REF!";
 
             try
             {
@@ -735,6 +827,8 @@ namespace NillyNotePro
                         // Guard against huge full-column references (e.g. A1:A1048576)
                         if (rMax > target.MaxRow + 10) rMax = Math.Max(rMin, target.MaxRow);
                         if (cMax > target.MaxCol + 10) cMax = Math.Max(cMin, target.MaxCol);
+                        if ((long)(rMax - rMin + 1) * (cMax - cMin + 1) > 100000)
+                            throw new FormatException("Το εύρος του τύπου είναι πολύ μεγάλο.");
                         for (int r = rMin; r <= rMax; r++)
                         {
                             for (int c = cMin; c <= cMax; c++)
@@ -1098,11 +1192,15 @@ namespace NillyNotePro
 
             if (!File.Exists(path)) return;
             string ext = Path.GetExtension(path).ToLowerInvariant();
-            byte[] bytes = File.ReadAllBytes(path);
+            byte[] bytes = OfficeFormat.ReadOfficeBytes(path);
 
             // Detect real format by magic bytes too (e.g. an RTF file renamed to .doc!)
             if (ext == ".rtf" || (bytes.Length >= 5 && bytes[0] == '{' && bytes[1] == '\\' && bytes[2] == 'r' && bytes[3] == 't' && bytes[4] == 'f'))
             {
+                string raw = Encoding.ASCII.GetString(bytes);
+                if (raw.IndexOf(@"\object", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    raw.IndexOf(@"\objdata", StringComparison.OrdinalIgnoreCase) >= 0)
+                    throw new InvalidDataException("Ενσωματωμένα αντικείμενα RTF δεν υποστηρίζονται.");
                 using (MemoryStream ms = new MemoryStream(bytes))
                     rtb.LoadFile(ms, RichTextBoxStreamType.RichText);
                 AdaptBlackTextForDarkTheme(rtb, defaultFg);
@@ -1134,7 +1232,7 @@ namespace NillyNotePro
 
             // Fallback: plain text
             string enc, eol;
-            rtb.Text = TextUtils.ReadFileAutoDetect(path, out enc, out eol);
+            rtb.Text = TextUtils.DecodeBytes(bytes, out enc, out eol);
             rtb.Select(0, 0);
         }
 
@@ -1241,11 +1339,11 @@ namespace NillyNotePro
             using (MemoryStream ms = new MemoryStream(bytes, false))
             using (ZipArchive za = new ZipArchive(ms, ZipArchiveMode.Read))
             {
+                OfficeFormat.CheckContainer(za);
                 ZipArchiveEntry docEntry = za.GetEntry("word/document.xml");
                 if (docEntry == null) throw new InvalidDataException("Μη έγκυρο αρχείο .DOCX (λείπει το word/document.xml).");
 
-                XmlDocument doc = new XmlDocument();
-                using (Stream s = docEntry.Open()) doc.Load(s);
+                XmlDocument doc = OfficeFormat.ReadXml(docEntry);
 
                 XmlNamespaceManager nsm = new XmlNamespaceManager(doc.NameTable);
                 nsm.AddNamespace("w", W_NS);
@@ -1412,11 +1510,11 @@ namespace NillyNotePro
             using (MemoryStream ms = new MemoryStream(bytes, false))
             using (ZipArchive za = new ZipArchive(ms, ZipArchiveMode.Read))
             {
+                OfficeFormat.CheckContainer(za);
                 ZipArchiveEntry content = za.GetEntry("content.xml");
                 if (content == null) throw new InvalidDataException("Μη έγκυρο αρχείο .ODT (λείπει το content.xml).");
 
-                XmlDocument doc = new XmlDocument();
-                using (Stream s = content.Open()) doc.Load(s);
+                XmlDocument doc = OfficeFormat.ReadXml(content);
 
                 // Collect basic bold/italic/underline styles from automatic-styles
                 Dictionary<string, FontStyle> styles = new Dictionary<string, FontStyle>(StringComparer.Ordinal);
@@ -1636,7 +1734,7 @@ namespace NillyNotePro
                 bool isDark = rtb.BackColor.GetBrightness() < 0.5f;
                 if (!isDark)
                 {
-                    rtb.SaveFile(full, RichTextBoxStreamType.RichText);
+                    OfficeFormat.SaveAtomically(full, tmp => rtb.SaveFile(tmp, RichTextBoxStreamType.RichText));
                     return;
                 }
                 using (RichTextBox clone = new RichTextBox())
@@ -1645,31 +1743,25 @@ namespace NillyNotePro
                     clone.ForeColor = Color.Black;
                     clone.Rtf = rtb.Rtf;
                     AdaptBlackTextForDarkTheme(clone, Color.Black);
-                    clone.SaveFile(full, RichTextBoxStreamType.RichText);
+                    OfficeFormat.SaveAtomically(full, tmp => clone.SaveFile(tmp, RichTextBoxStreamType.RichText));
                 }
                 return;
             }
 
             if (ext == ".txt" || ext == ".md")
             {
-                File.WriteAllText(full, TextUtils.NormalizeToCrlf(rtb.Text), new UTF8Encoding(false));
+                OfficeFormat.SaveAtomically(full, tmp => File.WriteAllText(tmp, TextUtils.NormalizeToCrlf(rtb.Text), new UTF8Encoding(false)));
                 return;
             }
 
+            if (ext != ".odt" && ext != ".docx")
+                throw new IOException("Επίλεξε επέκταση .docx, .rtf, .odt ή .txt.");
             List<StyledPara> paras = ExtractStyledParagraphs(rtb, defaultFg);
-            string tmp = full + "." + Guid.NewGuid().ToString("N").Substring(0, 6) + ".tmp";
-            try
+            OfficeFormat.SaveAtomically(full, delegate(string tmp)
             {
                 if (ext == ".odt") WriteOdt(tmp, paras);
                 else WriteDocx(tmp, paras);
-                if (File.Exists(full)) File.Delete(full);
-                File.Move(tmp, full);
-            }
-            catch
-            {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-                throw;
-            }
+            });
         }
 
         private static List<StyledPara> ExtractStyledParagraphs(RichTextBox rtb, Color defaultFg)
@@ -1757,6 +1849,7 @@ namespace NillyNotePro
 
         private static void WriteDocx(string path, List<StyledPara> paras)
         {
+            bool bullets = paras.Exists(p => p.IsBullet);
             using (FileStream fs = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
             using (ZipArchive za = new ZipArchive(fs, ZipArchiveMode.Create))
             {
@@ -1766,6 +1859,7 @@ namespace NillyNotePro
                     "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
                     "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
                     "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>" +
+                    (bullets ? "<Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>" : "") +
                     "</Types>", CompressionLevel.Optimal);
 
                 WriteZipText(za, "_rels/.rels",
@@ -1774,10 +1868,21 @@ namespace NillyNotePro
                     "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>" +
                     "</Relationships>", CompressionLevel.Optimal);
 
-                WriteZipText(za, "word/_rels/document.xml.rels",
-                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
-                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"/>",
-                    CompressionLevel.Optimal);
+                if (bullets)
+                {
+                    WriteZipText(za, "word/_rels/document.xml.rels",
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                        "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>" +
+                        "</Relationships>", CompressionLevel.Optimal);
+                    WriteZipText(za, "word/numbering.xml",
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                        "<w:numbering xmlns:w=\"" + W_NS + "\"><w:abstractNum w:abstractNumId=\"0\">" +
+                        "<w:multiLevelType w:val=\"singleLevel\"/><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/>" +
+                        "<w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"•\"/><w:lvlJc w:val=\"left\"/>" +
+                        "<w:pPr><w:ind w:left=\"420\" w:hanging=\"240\"/></w:pPr></w:lvl></w:abstractNum>" +
+                        "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>", CompressionLevel.Optimal);
+                }
 
                 StringBuilder doc = new StringBuilder(4096);
                 doc.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
@@ -1790,13 +1895,11 @@ namespace NillyNotePro
                     if (p.Align != HorizontalAlignment.Left || p.IsBullet)
                     {
                         doc.Append("<w:pPr>");
+                        if (p.IsBullet) doc.Append("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr>");
                         if (p.Align == HorizontalAlignment.Center) doc.Append("<w:jc w:val=\"center\"/>");
                         else if (p.Align == HorizontalAlignment.Right) doc.Append("<w:jc w:val=\"right\"/>");
-                        if (p.IsBullet) doc.Append("<w:pStyle w:val=\"ListParagraph\"/>");
                         doc.Append("</w:pPr>");
                     }
-                    if (p.IsBullet)
-                        doc.Append("<w:r><w:t xml:space=\"preserve\">• </w:t></w:r>");
 
                     for (int r = 0; r < p.Runs.Count; r++)
                     {
@@ -1809,15 +1912,15 @@ namespace NillyNotePro
                         }
                         if (run.Bold) doc.Append("<w:b/>");
                         if (run.Italic) doc.Append("<w:i/>");
-                        if (run.Underline) doc.Append("<w:u w:val=\"single\"/>");
                         if (run.Strike) doc.Append("<w:strike/>");
-                        int halfPts = Math.Max(12, Math.Min(144, (int)Math.Round(run.FontSize * 2f)));
-                        doc.Append("<w:sz w:val=\"").Append(halfPts).Append("\"/><w:szCs w:val=\"").Append(halfPts).Append("\"/>");
                         if (run.ForeColor.HasValue)
                         {
                             Color c = run.ForeColor.Value;
                             doc.Append("<w:color w:val=\"").Append(c.R.ToString("X2")).Append(c.G.ToString("X2")).Append(c.B.ToString("X2")).Append("\"/>");
                         }
+                        int halfPts = Math.Max(12, Math.Min(144, (int)Math.Round(run.FontSize * 2f)));
+                        doc.Append("<w:sz w:val=\"").Append(halfPts).Append("\"/><w:szCs w:val=\"").Append(halfPts).Append("\"/>");
+                        if (run.Underline) doc.Append("<w:u w:val=\"single\"/>");
                         doc.Append("</w:rPr>");
 
                         string[] parts = run.Text.Split('\t');
@@ -1911,7 +2014,7 @@ namespace NillyNotePro
         {
             if (!File.Exists(path)) return WorkbookData.CreateEmpty();
             string ext = Path.GetExtension(path).ToLowerInvariant();
-            byte[] bytes = File.ReadAllBytes(path);
+            byte[] bytes = OfficeFormat.ReadOfficeBytes(path);
 
             WorkbookData wb;
             if (ext == ".csv" || ext == ".tsv")
@@ -1933,7 +2036,7 @@ namespace NillyNotePro
         private static WorkbookData ParseCsv(string path, byte[] bytes, bool forceTab)
         {
             string enc, eol;
-            string text = TextUtils.ReadFileAutoDetect(path, out enc, out eol);
+            string text = TextUtils.DecodeBytes(bytes, out enc, out eol);
             char delim = forceTab ? '\t' : DetectCsvDelimiter(text);
             WorkbookData wb = new WorkbookData();
             wb.CsvDelimiter = delim;
@@ -2006,13 +2109,13 @@ namespace NillyNotePro
             using (MemoryStream ms = new MemoryStream(bytes, false))
             using (ZipArchive za = new ZipArchive(ms, ZipArchiveMode.Read))
             {
+                OfficeFormat.CheckContainer(za);
                 // 1. Shared strings
                 List<string> sharedStrings = new List<string>();
                 ZipArchiveEntry ssEntry = za.GetEntry("xl/sharedStrings.xml");
                 if (ssEntry != null)
                 {
-                    XmlDocument ssDoc = new XmlDocument();
-                    using (Stream s = ssEntry.Open()) ssDoc.Load(s);
+                    XmlDocument ssDoc = OfficeFormat.ReadXml(ssEntry);
                     XmlNodeList sis = ssDoc.GetElementsByTagName("si");
                     for (int i = 0; i < sis.Count; i++)
                     {
@@ -2031,8 +2134,7 @@ namespace NillyNotePro
                 ZipArchiveEntry relEntry = za.GetEntry("xl/_rels/workbook.xml.rels");
                 if (relEntry != null)
                 {
-                    XmlDocument rDoc = new XmlDocument();
-                    using (Stream s = relEntry.Open()) rDoc.Load(s);
+                    XmlDocument rDoc = OfficeFormat.ReadXml(relEntry);
                     XmlNodeList rNodes = rDoc.GetElementsByTagName("Relationship");
                     for (int i = 0; i < rNodes.Count; i++)
                     {
@@ -2047,8 +2149,7 @@ namespace NillyNotePro
                 ZipArchiveEntry wbEntry = za.GetEntry("xl/workbook.xml");
                 if (wbEntry != null)
                 {
-                    XmlDocument wDoc = new XmlDocument();
-                    using (Stream s = wbEntry.Open()) wDoc.Load(s);
+                    XmlDocument wDoc = OfficeFormat.ReadXml(wbEntry);
                     XmlNodeList shNodes = wDoc.GetElementsByTagName("sheet");
                     for (int i = 0; i < shNodes.Count; i++)
                     {
@@ -2084,8 +2185,7 @@ namespace NillyNotePro
             if (stEntry == null) return dateIdx;
             try
             {
-                XmlDocument doc = new XmlDocument();
-                using (Stream s = stEntry.Open()) doc.Load(s);
+                XmlDocument doc = OfficeFormat.ReadXml(stEntry);
                 HashSet<int> dateNumFmts = new HashSet<int>(new int[] { 14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47 });
                 XmlNodeList numFmts = doc.GetElementsByTagName("numFmt");
                 for (int i = 0; i < numFmts.Count; i++)
@@ -2123,7 +2223,7 @@ namespace NillyNotePro
         private static void LoadXlsxSheet(ZipArchiveEntry entry, SheetData sh, List<string> sharedStrings, HashSet<int> dateStyles)
         {
             using (Stream s = entry.Open())
-            using (XmlReader xr = XmlReader.Create(s))
+            using (XmlReader xr = OfficeFormat.OpenXml(entry, s))
             {
                 int curRow = -1, curCol = 0;
                 while (xr.Read())
@@ -2214,10 +2314,10 @@ namespace NillyNotePro
             using (MemoryStream ms = new MemoryStream(bytes, false))
             using (ZipArchive za = new ZipArchive(ms, ZipArchiveMode.Read))
             {
+                OfficeFormat.CheckContainer(za);
                 ZipArchiveEntry content = za.GetEntry("content.xml");
                 if (content == null) throw new InvalidDataException("Μη έγκυρο αρχείο .ODS.");
-                XmlDocument doc = new XmlDocument();
-                using (Stream s = content.Open()) doc.Load(s);
+                XmlDocument doc = OfficeFormat.ReadXml(content);
 
                 XmlNodeList tables = doc.GetElementsByTagName("table", "urn:oasis:names:tc:opendocument:xmlns:table:1.0");
                 for (int t = 0; t < tables.Count; t++)
@@ -2544,28 +2644,24 @@ namespace NillyNotePro
             if (ext == ".csv" || ext == ".tsv")
             {
                 char sep = ext == ".tsv" ? '\t' : wb.CsvDelimiter;
-                WriteCsv(full, wb.ActiveSheet, sep);
+                OfficeFormat.SaveAtomically(full, tmp => WriteCsv(tmp, wb.ActiveSheet, sep));
                 return;
             }
 
-            string tmp = full + "." + Guid.NewGuid().ToString("N").Substring(0, 6) + ".tmp";
-            try
+            if (ext != ".ods" && ext != ".xlsx")
+                throw new IOException("Επίλεξε επέκταση .xlsx, .ods, .csv ή .tsv.");
+            OfficeFormat.SaveAtomically(full, delegate(string tmp)
             {
                 if (ext == ".ods") WriteOds(tmp, wb);
                 else WriteXlsx(tmp, wb);
-                if (File.Exists(full)) File.Delete(full);
-                File.Move(tmp, full);
-            }
-            catch
-            {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-                throw;
-            }
+            });
         }
 
         private static void WriteCsv(string path, SheetData sh, char sep)
         {
             sh.RecalculateBounds();
+            if ((long)sh.MaxRow * sh.MaxCol > 1000000)
+                throw new IOException("Το φύλλο είναι μεγάλο για CSV. Αποθήκευσέ το ως .xlsx.");
             StringBuilder sb = new StringBuilder();
             for (int r = 0; r < sh.MaxRow; r++)
             {

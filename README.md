@@ -13,11 +13,13 @@
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | Microsoft Office (Word + Excel) | **~3.5 GB** | Ναι | Ναι | 80–300 MB | Όχι (Συνδρομή) |
 | Windows 11 Notepad | **~18 MB** | Μόνο TXT | Όχι | 0 MB | Όχι (Store App) |
-| **NillyNote Pro v1.2.0** | **~207 KB (0.2 MB)** | **Ναι (DOCX/RTF/ODT/DOC + XLSX/XLS/ODS/CSV)** | **Ναι (Ενσωματωμένο Engine)** | **0 MB** | **Ναι (100% Portable)** |
+| **NillyNote Pro v1.2.1** | **~0.21 MB** | **Ναι (DOCX/RTF/ODT/DOC + XLSX/XLS/ODS/CSV)** | **Ναι (Ενσωματωμένο Engine)** | **0 MB** | **Ναι (100% Portable)** |
 
 ---
 
 ## Δυνατότητες (Notepad + Office-Friendly Word & Excel — Zero DLLs)
+
+> **Προστασία πρωτοτύπου:** Τα αρχεία που ανοίγεις σε Word ή Excel mode αποθηκεύονται σε αντίγραφο. Η εφαρμογή καλύπτει βασική επεξεργασία και δεν διατηρεί κάθε σύνθετη δυνατότητα του Office, όπως εικόνες, προηγμένη σελιδοποίηση, διαγράμματα ή μακροεντολές. Η εξαγωγή CSV/TSV περιλαμβάνει μόνο το ενεργό φύλλο.
 
 - **Word Mode (`.docx` R/W · `.rtf` R/W · `.odt` R/W · `.doc` Ανάγνωση):**
   - Καθαρή μπάρα μορφοποίησης Office: Γραμματοσειρά, Μέγεθος, **B / I / U / S**, Τίτλοι **H1 / H2 / Κανονικό**, Στοίχιση (Αριστερά / Κέντρο / Δεξιά), **Λίστα με κουκκίδες**, Χρώμα κειμένου, Εισαγωγή Πίνακα και εναλλαγή **Λευκού / Σκούρου χαρτιού**.
@@ -43,7 +45,7 @@
 
 ## Εγκατάσταση σε ΟΠΟΙΟΔΗΠΟΤΕ Windows 10/11 PC (100% Portable · Χωρίς Admin)
 
-1. Κατέβασε το **`NillyNote-Pro-v1.2.0-Portable.zip`** και αποσυμπίεσέ το όπου θες (π.χ. `C:\Tools\NillyNotePro`).
+1. Κατέβασε το **`NillyNote-Pro-v1.2.1-Portable.zip`** και αποσυμπίεσέ το όπου θες (π.χ. `C:\Tools\NillyNotePro`).
 2. Τρέξε με διπλό κλικ το **`Install_NillyNotePro.bat`** *(δεν απαιτεί δικαιώματα Administrator!)*.
    - Μεταγλωττίζει αυτόματα το 100% native **`NillyNotePro.exe` (~207 KB)** με τον ενσωματωμένο `.NET` compiler των Windows (0 εξωτερικά DLLs / 0 downloads).
    - Καταχωρίζει **23 τύπους αρχείων** (`.txt`, `.md`, `.log`, `.docx`, `.rtf`, `.odt`, `.doc`, `.xlsx`, `.xls`, `.ods`, `.csv`, `.tsv` κ.λπ.), δεξί κλικ Explorer και συντομεύσεις σε Desktop & Start Menu.

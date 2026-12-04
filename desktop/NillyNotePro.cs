@@ -1,5 +1,5 @@
 // ============================================================================
-// NillyNote Pro v1.2.0 — Ultra-Light Notepad + Word & Excel Basics
+// NillyNote Pro — Ultra-Light Notepad + Word & Excel Basics
 // created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/
 // Strictly C# 5 compatible (.NET Framework 4.x csc.exe — 0 external DLLs)
 // Replaces Notepad + Basic Word/Excel in ~170 KB EXE & 0 MB background RAM!
@@ -35,8 +35,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("NillyNote Pro")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 Nilly graphics (Sotiris Christos) — https://nillygraphics.com/")]
 [assembly: AssemblyTrademark("Nilly graphics / Nillygraphics — Sotiris Christos")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 namespace NillyNotePro
 {
@@ -217,6 +217,7 @@ namespace NillyNotePro
         public string Id;
         public DocKind Kind;
         public string FilePath;
+        public string ProtectedOfficePath;
         public string Title;
         public string Content;
         public string SavedContent;
@@ -284,7 +285,11 @@ namespace NillyNotePro
 
         public static string ReadFileAutoDetect(string path, out string encName, out string lineEnding)
         {
-            byte[] raw = File.ReadAllBytes(path);
+            return DecodeBytes(File.ReadAllBytes(path), out encName, out lineEnding);
+        }
+
+        internal static string DecodeBytes(byte[] raw, out string encName, out string lineEnding)
+        {
             string text;
             if (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF)
             {
@@ -1540,7 +1545,10 @@ namespace NillyNotePro
             _rtfEditor.SelectionChanged += delegate { SyncWordToolbarFromSelection(); UpdateStatusBar(); };
             _rtfEditor.LinkClicked += delegate(object s, LinkClickedEventArgs le)
             {
-                try { Process.Start(new ProcessStartInfo(le.LinkText) { UseShellExecute = true }); } catch { }
+                Uri url;
+                if (!Uri.TryCreate(le.LinkText, UriKind.Absolute, out url) ||
+                    (url.Scheme != Uri.UriSchemeHttps && url.Scheme != Uri.UriSchemeHttp)) return;
+                try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); } catch { }
             };
             _rtfEditor.KeyDown += delegate(object s, KeyEventArgs ke)
             {
@@ -2534,6 +2542,10 @@ namespace NillyNotePro
                     }
                 }
 
+                SyncActiveTabFromEditor();
+                string extension = Path.GetExtension(full);
+                if (extension.Equals(".docm", StringComparison.OrdinalIgnoreCase) || extension.Equals(".xlsm", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Αρχεία με μακροεντολές δεν υποστηρίζονται.");
                 DocKind kind = OfficeFormat.DetectKind(full);
                 DateTime writeUtc = File.Exists(full) ? File.GetLastWriteTimeUtc(full) : DateTime.MinValue;
                 bool canReuseEmpty = (_tabs.Count == 1 && _tabs[0].Kind == DocKind.Text &&
@@ -2541,25 +2553,20 @@ namespace NillyNotePro
 
                 if (kind == DocKind.Word)
                 {
-                    EnsureWordControls();
                     NoteTab target = canReuseEmpty ? _tabs[0] : new NoteTab();
+                    // Import separately: an unsuccessful import must never clear the active editor.
+                    using (RichTextBox scratch = new RichTextBox { BackColor = WordCanvasBg(), ForeColor = WordCanvasFg() })
+                    {
+                        WordEngine.LoadIntoRichTextBox(full, scratch, WordCanvasFg(), "Calibri", 11f);
+                        target.RtfContent = scratch.Rtf;
+                        target.SavedRtf = target.RtfContent;
+                        target.Content = scratch.Text;
+                    }
                     target.Kind = DocKind.Word;
                     target.FilePath = full;
+                    target.ProtectedOfficePath = writeUtc == DateTime.MinValue ? null : full;
                     target.LastDiskWriteUtc = writeUtc;
                     target.IsDirty = false;
-                    target.RtfContent = null;
-                    target.SavedRtf = null;
-
-                    bool prev = _switching;
-                    _switching = true;
-                    try
-                    {
-                        WordEngine.LoadIntoRichTextBox(full, _rtfEditor, WordCanvasFg(), "Calibri", 11f);
-                        target.RtfContent = _rtfEditor.Rtf;
-                        target.SavedRtf = target.RtfContent;
-                        target.Content = _rtfEditor.Text;
-                    }
-                    finally { _switching = prev; }
 
                     if (!canReuseEmpty) _tabs.Add(target);
                     _activeIdx = -1;
@@ -2572,6 +2579,7 @@ namespace NillyNotePro
                     NoteTab target = canReuseEmpty ? _tabs[0] : new NoteTab();
                     target.Kind = DocKind.Sheet;
                     target.FilePath = full;
+                    target.ProtectedOfficePath = writeUtc == DateTime.MinValue ? null : full;
                     target.Workbook = wb;
                     target.SheetCurRow = 0; target.SheetCurCol = 0;
                     target.LastDiskWriteUtc = writeUtc;
@@ -2923,8 +2931,11 @@ namespace NillyNotePro
             string target = t.FilePath;
             string curExt = string.IsNullOrEmpty(target) ? "" : Path.GetExtension(target).ToLowerInvariant();
             bool legacyReadOnly = (t.Kind == DocKind.Word && curExt == ".doc") || (t.Kind == DocKind.Sheet && curExt == ".xls");
+            bool original = OfficeFormat.SamePath(target, t.ProtectedOfficePath);
+            bool externalChange = t.Kind != DocKind.Text && !string.IsNullOrEmpty(target) && t.LastDiskWriteUtc != DateTime.MinValue &&
+                (!File.Exists(target) || File.GetLastWriteTimeUtc(target) != t.LastDiskWriteUtc);
 
-            if (saveAs || string.IsNullOrEmpty(target) || legacyReadOnly)
+            if (saveAs || string.IsNullOrEmpty(target) || legacyReadOnly || original || externalChange)
             {
                 using (SaveFileDialog sfd = new SaveFileDialog())
                 {
@@ -2949,12 +2960,19 @@ namespace NillyNotePro
                     {
                         try { sfd.InitialDirectory = Path.GetDirectoryName(target); } catch { }
                     }
+                    if (original || externalChange || legacyReadOnly)
+                    {
+                        sfd.Title = "Αποθήκευση αντιγράφου — το πρωτότυπο διατηρείται";
+                        string name = sfd.FileName;
+                        sfd.FileName = Path.GetFileNameWithoutExtension(name) + " - αντίγραφο" + Path.GetExtension(name);
+                    }
                     if (sfd.ShowDialog(this) != DialogResult.OK) return false;
                     target = sfd.FileName;
                 }
             }
             try
             {
+                OfficeFormat.CheckSaveTarget(t, target);
                 if (t.Kind == DocKind.Word)
                 {
                     EnsureWordControls();
@@ -2964,6 +2982,10 @@ namespace NillyNotePro
                 else if (t.Kind == DocKind.Sheet)
                 {
                     if (t.Workbook == null) t.Workbook = WorkbookData.CreateEmpty();
+                    string extension = Path.GetExtension(target).ToLowerInvariant();
+                    if ((extension == ".csv" || extension == ".tsv") && t.Workbook.Sheets.Count > 1 &&
+                        MessageBox.Show(this, "Το CSV/TSV αποθηκεύει μόνο το ενεργό φύλλο. Θέλεις να συνεχίσεις;",
+                            "Εξαγωγή ενός φύλλου", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) return false;
                     SheetEngine.SaveWorkbook(target, t.Workbook);
                 }
                 else
@@ -3010,13 +3032,21 @@ namespace NillyNotePro
                 if (t.Kind == DocKind.Word)
                 {
                     EnsureWordControls();
+                    string rich, plain;
+                    using (RichTextBox scratch = new RichTextBox { BackColor = WordCanvasBg(), ForeColor = WordCanvasFg() })
+                    {
+                        WordEngine.LoadIntoRichTextBox(t.FilePath, scratch, WordCanvasFg(), "Calibri", 11f);
+                        rich = scratch.Rtf;
+                        plain = scratch.Text;
+                    }
                     bool prev = _switching; _switching = true;
                     try
                     {
-                        WordEngine.LoadIntoRichTextBox(t.FilePath, _rtfEditor, WordCanvasFg(), "Calibri", 11f);
-                        t.RtfContent = _rtfEditor.Rtf;
-                        t.SavedRtf = t.RtfContent;
-                        t.Content = _rtfEditor.Text;
+                        _rtfEditor.Rtf = rich;
+                        t.SavedRtf = t.RtfContent = rich;
+                        t.Content = plain;
+                        t.ProtectedOfficePath = t.FilePath;
+                        t.LastDiskWriteUtc = File.GetLastWriteTimeUtc(t.FilePath);
                         t.IsDirty = false;
                     }
                     finally { _switching = prev; }
@@ -3025,6 +3055,8 @@ namespace NillyNotePro
                 else if (t.Kind == DocKind.Sheet)
                 {
                     t.Workbook = SheetEngine.LoadWorkbook(t.FilePath);
+                    t.ProtectedOfficePath = t.FilePath;
+                    t.LastDiskWriteUtc = File.GetLastWriteTimeUtc(t.FilePath);
                     t.IsDirty = false;
                     BindActiveSheetToGrid();
                     _tabBar.Invalidate(); UpdateWindowTitle(); UpdateStatusBar();
@@ -3596,7 +3628,7 @@ namespace NillyNotePro
         private void ShowAboutDialog()
         {
             MessageBox.Show(this,
-                "NillyNote Pro v1.2.0 — Ultra-Light Notepad + Word & Excel Basics\r\n" +
+                 "NillyNote Pro " + Assembly.GetExecutingAssembly().GetName().Version.ToString(3) + " — Ultra-Light Notepad + Word & Excel Basics\r\n" +
                 "created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/\r\n\r\n" +
                 "Υποστηριζόμενα αρχεία (0 DLLs · 0 MB background RAM):\r\n" +
                 "• Σημειώσεις: .txt, .md, .log, .json, .xml, .ini, .srt\r\n" +
@@ -3689,7 +3721,8 @@ namespace NillyNotePro
         {
             NoteTab t = ActiveTab;
             if (t == null) { Text = "NillyNote Pro"; return; }
-            Text = (t.IsDirty ? "● " : "") + t.DisplayTitle + " — NillyNote Pro";
+            Text = (t.IsDirty ? "● " : "") + t.DisplayTitle +
+                (OfficeFormat.SamePath(t.FilePath, t.ProtectedOfficePath) ? " · Αποθήκευση αντιγράφου" : "") + " — NillyNote Pro";
         }
 
         private void UpdateStatusBar()
@@ -3946,10 +3979,10 @@ namespace NillyNotePro
                             keepDrafts.Add(draftFile);
                         }
                     }
-                    // Tab line: Tab=Id|Encoding|LineEnding|SelStart|IsDirty|FilePath|DraftFile|Kind
-                    sb.AppendLine(string.Format("Tab={0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}",
+                    // New fields at the end keep older saved sessions readable.
+                    sb.AppendLine(string.Format("Tab={0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}",
                         t.Id, t.EncodingName, t.LineEnding, t.SelStart, t.IsDirty ? "1" : "0",
-                        t.FilePath ?? "", draftFile, kindTag));
+                        t.FilePath ?? "", draftFile, kindTag, t.ProtectedOfficePath ?? "", t.LastDiskWriteUtc.Ticks));
                 }
                 File.WriteAllText(_settingsPath, sb.ToString(), new UTF8Encoding(false));
 
@@ -3958,6 +3991,17 @@ namespace NillyNotePro
                     if (!keepDrafts.Contains(f)) { try { File.Delete(f); } catch { } }
             }
             catch { }
+        }
+
+        private static void RestoreOfficeProtection(NoteTab tab, string[] fields)
+        {
+            long savedTicks;
+            if (tab.FilePath == null) return;
+            tab.LastDiskWriteUtc = File.GetLastWriteTimeUtc(tab.FilePath);
+            if (fields.Length >= 10 && long.TryParse(fields[9], out savedTicks) && savedTicks == tab.LastDiskWriteUtc.Ticks)
+                tab.ProtectedOfficePath = string.IsNullOrEmpty(fields[8]) ? null : fields[8];
+            else
+                tab.ProtectedOfficePath = tab.FilePath;
         }
 
         private void RestoreSession()
@@ -3989,6 +4033,7 @@ namespace NillyNotePro
                             wt.Id = string.IsNullOrEmpty(id) ? wt.Id : id;
                             wt.Kind = DocKind.Word;
                             wt.FilePath = (!string.IsNullOrEmpty(fp) && File.Exists(fp)) ? fp : null;
+                            RestoreOfficeProtection(wt, p);
                             if (dirty && !string.IsNullOrEmpty(draft) && File.Exists(draft))
                             {
                                 wt.RtfContent = File.ReadAllText(draft, Encoding.UTF8);
@@ -4024,6 +4069,7 @@ namespace NillyNotePro
                             st.Id = string.IsNullOrEmpty(id) ? st.Id : id;
                             st.Kind = DocKind.Sheet;
                             st.FilePath = (!string.IsNullOrEmpty(fp) && File.Exists(fp)) ? fp : null;
+                            RestoreOfficeProtection(st, p);
                             if (dirty && !string.IsNullOrEmpty(draft) && File.Exists(draft))
                             {
                                 st.Workbook = SheetEngine.LoadWorkbook(draft);
