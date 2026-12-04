@@ -35,8 +35,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("NillyNote Pro")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 Nilly graphics (Sotiris Christos) — https://nillygraphics.com/")]
 [assembly: AssemblyTrademark("Nilly graphics / Nillygraphics — Sotiris Christos")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.2.2.0")]
+[assembly: AssemblyFileVersion("1.2.2.0")]
 
 namespace NillyNotePro
 {
@@ -847,6 +847,7 @@ namespace NillyNotePro
         private ToolStripMenuItem _miRecent;
         private ToolStripMenuItem _miWordWrap;
         private ToolStripMenuItem _miPin;
+        private AkButton _btnQuickNotes;
         private AkButton _btnQuickWord;
         private AkButton _btnQuickExcel;
         private AkButton _btnQuickFind;
@@ -1031,7 +1032,7 @@ namespace NillyNotePro
 
             FlowLayoutPanel rightQuick = new FlowLayoutPanel();
             rightQuick.Dock = DockStyle.Right;
-            rightQuick.Width = 256;
+            rightQuick.Width = 328;
             rightQuick.FlowDirection = FlowDirection.RightToLeft;
             rightQuick.WrapContents = false;
             rightQuick.Padding = new Padding(0, 2, 6, 2);
@@ -1041,11 +1042,13 @@ namespace NillyNotePro
             _btnQuickFind = MakeMiniBtn(AkIcon.Search, "Εύρεση (Ctrl+F)", 28, delegate { OpenFindBar(false); });
             _btnQuickExcel = MakeModeQuickBtn("Excel", "Νέο φύλλο Excel (.xlsx) — Ctrl+Shift+E", 68, delegate { CreateNewSheetTab(null, null, true); });
             _btnQuickWord = MakeModeQuickBtn("Word", "Νέο έγγραφο Word (.docx) — Ctrl+Shift+W", 68, delegate { CreateNewWordTab(null, true); });
+            _btnQuickNotes = MakeModeQuickBtn("Notes", "Νέα σημείωση (TXT) — Ctrl+N", 70, delegate { CreateNewTab(null, "", true); });
             rightQuick.Controls.Add(_btnQuickTheme);
             rightQuick.Controls.Add(_btnQuickPin);
             rightQuick.Controls.Add(_btnQuickFind);
             rightQuick.Controls.Add(_btnQuickExcel);
             rightQuick.Controls.Add(_btnQuickWord);
+            rightQuick.Controls.Add(_btnQuickNotes);
 
             _menuHost.Controls.Add(_menu);
             _menuHost.Controls.Add(rightQuick);
@@ -1357,7 +1360,7 @@ namespace NillyNotePro
 
             _btnQuickTheme.Icon = _darkMode ? AkIcon.Sun : AkIcon.Moon;
             _btnQuickPin.Active = _pinned;
-            foreach (AkButton b in new AkButton[] { _btnQuickWord, _btnQuickExcel, _btnQuickFind, _btnQuickPin, _btnQuickTheme })
+            foreach (AkButton b in new AkButton[] { _btnQuickNotes, _btnQuickWord, _btnQuickExcel, _btnQuickFind, _btnQuickPin, _btnQuickTheme })
             {
                 if (b == null) continue;
                 b.Dark = _darkMode;
