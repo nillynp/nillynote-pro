@@ -1,6 +1,6 @@
-// ============================================================================
+﻿// ============================================================================
 // NillyNote Pro — Ultra-Light Notepad + Word & Excel Basics
-// created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/
+// created by Nilly graphics — https://nillygraphics.com/
 // Strictly C# 5 compatible (.NET Framework 4.x csc.exe — 0 external DLLs)
 // Replaces Notepad + Basic Word/Excel in ~170 KB EXE & 0 MB background RAM!
 // Features:
@@ -30,13 +30,13 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("NillyNote Pro")]
-[assembly: AssemblyDescription("Ultra-Light Notepad + Word & Excel Basics (TXT, DOCX, RTF, ODT, DOC, XLSX, XLS, ODS, CSV) — created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/")]
-[assembly: AssemblyCompany("Nilly graphics (Nillygraphics · Sotiris Christos) — https://nillygraphics.com/")]
+[assembly: AssemblyDescription("Ultra-Light Notepad + Word & Excel Basics (TXT, DOCX, RTF, ODT, DOC, XLSX, XLS, ODS, CSV) — created by Nilly graphics — https://nillygraphics.com/")]
+[assembly: AssemblyCompany("Nilly graphics (Nillygraphics) — https://nillygraphics.com/")]
 [assembly: AssemblyProduct("NillyNote Pro")]
-[assembly: AssemblyCopyright("Copyright (c) 2026 Nilly graphics (Sotiris Christos) — https://nillygraphics.com/")]
-[assembly: AssemblyTrademark("Nilly graphics / Nillygraphics — Sotiris Christos")]
-[assembly: AssemblyVersion("1.2.2.0")]
-[assembly: AssemblyFileVersion("1.2.2.0")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 Nilly graphics — https://nillygraphics.com/")]
+[assembly: AssemblyTrademark("Nilly graphics / Nillygraphics")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace NillyNotePro
 {
@@ -115,18 +115,18 @@ namespace NillyNotePro
         {
             NoteTheme t = new NoteTheme();
             t.IsDark = true;
-            t.StripBg = Color.FromArgb(24, 26, 27);       // #181A1B Ariakit Recessed
-            t.TabInactiveBg = Color.FromArgb(24, 26, 27);
+            t.StripBg = Color.FromArgb(20, 21, 25);       // #181A1B Ariakit Recessed
+            t.TabInactiveBg = Color.FromArgb(20, 21, 25);
             t.TabHoverBg = Color.FromArgb(39, 41, 43);
-            t.TabActiveBg = Color.FromArgb(29, 31, 32);   // #1D1F20 Ariakit Canvas
-            t.MenuBg = Color.FromArgb(34, 36, 38);        // #222426 Ariakit Panel
-            t.EditorBg = Color.FromArgb(29, 31, 32);      // #1D1F20 Ariakit Canvas
+            t.TabActiveBg = Color.FromArgb(20, 21, 25);   // #1D1F20 Ariakit Canvas
+            t.MenuBg = Color.FromArgb(30, 32, 39);        // #222426 Ariakit Panel
+            t.EditorBg = Color.FromArgb(20, 21, 25);      // #1D1F20 Ariakit Canvas
             t.EditorFg = Color.FromArgb(242, 244, 247);
-            t.MutedFg = Color.FromArgb(154, 160, 168);
-            t.Border = Color.FromArgb(54, 57, 61);        // #36393D Hairline
+            t.MutedFg = Color.FromArgb(166, 177, 196);
+            t.Border = Color.FromArgb(55, 60, 72);        // #36393D Hairline
             t.Accent = Color.FromArgb(252, 150, 31);      // #FC961F Signature Nilly Amber
-            t.StatusBg = Color.FromArgb(34, 36, 38);      // #222426 Ariakit Panel
-            t.InputBg = Color.FromArgb(24, 26, 27);       // #181A1B Recessed
+            t.StatusBg = Color.FromArgb(30, 32, 39);      // #222426 Ariakit Panel
+            t.InputBg = Color.FromArgb(20, 21, 25);       // #181A1B Recessed
             t.BtnHoverBg = Color.FromArgb(48, 51, 54);
             return t;
         }
@@ -599,7 +599,7 @@ namespace NillyNotePro
                     g.FillEllipse(dbr, r.Left + 10, r.Top + (r.Height - 6) / 2 + 1, 6, 6);
 
                 // Title text
-                string title = (tab.IsDirty ? "● " : "") + tab.DisplayTitle;
+                string title = tab.DisplayTitle + (tab.IsDirty ? "  *" : "");
                 Rectangle txtRect = new Rectangle(r.Left + 21, r.Top + 4, r.Width - 47, r.Height - 6);
                 Color fg = active ? Theme.EditorFg : Theme.MutedFg;
                 TextRenderer.DrawText(g, title, Font, txtRect, fg,
@@ -816,7 +816,7 @@ namespace NillyNotePro
         }
     }
 
-    internal sealed class MainForm : Form
+    internal sealed partial class MainForm : Form
     {
         private readonly string _appDataDir;
         private readonly string _draftsDir;
@@ -914,15 +914,18 @@ namespace NillyNotePro
 
         public MainForm(bool smokeMode) : this(null, smokeMode) { }
 
-        public MainForm(string[] initialFiles, bool smokeMode)
+        public MainForm(string[] initialFiles, bool smokeMode) : this(initialFiles, smokeMode, null) { }
+        internal MainForm(string[] initialFiles, bool smokeMode, FileStream lease)
         {
+            _lease=lease;
+            if(!smokeMode && lease!=null && NillyShellAI.AccountScope.CanPersist) _owner=NillyShellAI.AccountScope.Key;
             _suppressExitSave = smokeMode;
-            _appDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NillyNotePro");
+            _appDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NillyNotePro", "profiles", _owner);
             _draftsDir = Path.Combine(_appDataDir, "drafts");
-            _settingsPath = Path.Combine(_appDataDir, "settings.ini");
+            _settingsPath = Path.Combine(_appDataDir, "workspace.bin");
 
             Text = "NillyNote Pro";
-            Size = new Size(920, 620);
+            Size = new Size(1120, 740);
             MinimumSize = new Size(460, 300);
             StartPosition = FormStartPosition.CenterScreen;
             AllowDrop = true;
@@ -936,13 +939,13 @@ namespace NillyNotePro
             }
             catch { }
 
-            if (!smokeMode) LoadSettings();
+            if (Member) LoadSettings();
             _theme = _darkMode ? NoteTheme.Dark() : NoteTheme.Light();
 
             BuildUi();
             ApplyTheme();
 
-            if (!smokeMode) RestoreSession();
+            if (Member && !_unreadable) RestoreSession();
 
             if (initialFiles != null)
             {
@@ -955,16 +958,16 @@ namespace NillyNotePro
             }
 
             if (_tabs.Count == 0) CreateNewTab(null, "", true);
+            if (_tabs.Count==1 && ActiveTab!=null && ActiveTab.Kind==DocKind.Text && !ActiveTab.IsDirty && String.IsNullOrEmpty(ActiveTab.Content) && String.IsNullOrEmpty(ActiveTab.FilePath)) ShowStart();
 
             _autoSaveTimer = new System.Windows.Forms.Timer();
             _autoSaveTimer.Interval = 30000;
             _autoSaveTimer.Tick += delegate
             {
-                if (_sessionDirty && !_suppressExitSave)
+                if (_sessionDirty && Member && !_suppressExitSave)
                 {
                     SyncActiveTabFromEditor();
-                    SaveSession();
-                    _sessionDirty = false;
+                    if (SaveSession()) _sessionDirty=false;
                 }
             };
             if (!smokeMode) _autoSaveTimer.Start();
@@ -980,7 +983,7 @@ namespace NillyNotePro
 
             _lblPos = MakeStatusLbl("Γρ 1, Στ 1", DockStyle.Left, 100, ContentAlignment.MiddleLeft, true, delegate { ShowGoToLineDialog(); });
             _lblStats = MakeStatusLbl("0 λέξεις · 0 χαρ. · 1 γρ.", DockStyle.Left, 240, ContentAlignment.MiddleLeft, false, null);
-            _lblBrand = MakeStatusLbl("by Nilly graphics · Sotiris Christos", DockStyle.Right, 215, ContentAlignment.MiddleRight, true, delegate
+            _lblBrand = MakeStatusLbl("nillygraphics.com", DockStyle.Right, 136, ContentAlignment.MiddleRight, true, delegate
             {
                 try { Process.Start(new ProcessStartInfo("https://nillygraphics.com/") { UseShellExecute = true }); } catch { }
             });
@@ -1022,7 +1025,7 @@ namespace NillyNotePro
             // 4. Clean Menu Bar with compact right-side quick buttons (Find, Pin, Theme)
             _menuHost = new Panel();
             _menuHost.Dock = DockStyle.Top;
-            _menuHost.Height = 29;
+            _menuHost.Height = 34;
 
             _menu = new MenuStrip();
             _menu.Dock = DockStyle.Fill;
@@ -1033,11 +1036,12 @@ namespace NillyNotePro
             FlowLayoutPanel rightQuick = new FlowLayoutPanel();
             rightQuick.Dock = DockStyle.Right;
             rightQuick.Width = 328;
+            _menuHost.Resize+=delegate{rightQuick.Visible=ClientSize.Width>=800;};
             rightQuick.FlowDirection = FlowDirection.RightToLeft;
             rightQuick.WrapContents = false;
-            rightQuick.Padding = new Padding(0, 2, 6, 2);
+            rightQuick.Padding = new Padding(0, 5, 6, 2);
 
-            _btnQuickTheme = MakeMiniBtn(AkIcon.Sun, "Εναλλαγή Dark / Light", 28, delegate { _darkMode = !_darkMode; ApplyTheme(); });
+            _btnQuickTheme = MakeMiniBtn(AkIcon.Sun, "Εναλλαγή Dark / Light", 28, delegate { ChangeTheme(); });
             _btnQuickPin = MakeMiniBtn(AkIcon.Pin, "Καρφίτσωμα επάνω (Ctrl+T)", 28, delegate { TogglePin(); });
             _btnQuickFind = MakeMiniBtn(AkIcon.Search, "Εύρεση (Ctrl+F)", 28, delegate { OpenFindBar(false); });
             _btnQuickExcel = MakeModeQuickBtn("Excel", "Νέο φύλλο Excel (.xlsx) — Ctrl+Shift+E", 68, delegate { CreateNewSheetTab(null, null, true); });
@@ -1064,8 +1068,10 @@ namespace NillyNotePro
             // Add in proper docking z-order (Fill first, then Top/Bottom)
             Controls.Add(_editorHost);
             Controls.Add(_findPanel);
-            Controls.Add(_menuHost);
+            BuildSuiteBar();
             Controls.Add(_tabBar);
+            Controls.Add(_suiteBar);
+            Controls.Add(_menuHost);
             Controls.Add(_statusPanel);
 
             Resize += delegate { UpdateResponsiveStatus(); };
@@ -1077,8 +1083,8 @@ namespace NillyNotePro
             if (_lblBrand == null) return;
             int w = ClientSize.Width;
             _lblBrand.Visible = (w >= 680);
-            _lblEnc.Visible = (w >= 540);
-            _lblEol.Visible = (w >= 500);
+            _lblEnc.Visible = !_welcome && w >= 540;
+            _lblEol.Visible = !_welcome && w >= 500;
         }
 
         private Label MakeStatusLbl(string txt, DockStyle dock, int w, ContentAlignment align, bool clickable, EventHandler onClick)
@@ -1214,7 +1220,7 @@ namespace NillyNotePro
             mView.DropDownItems.Add(MkItem("Επαναφορά Zoom (100%)", Keys.Control | Keys.D0, delegate { SetZoom(100); }));
             mView.DropDownItems.Add(new ToolStripSeparator());
             mView.DropDownItems.Add(MkItem("Γραμματοσειρά...", Keys.None, delegate { ChooseFontDialog(); }));
-            mView.DropDownItems.Add(MkItem("Εναλλαγή Dark / Light Θέμα", Keys.None, delegate { _darkMode = !_darkMode; ApplyTheme(); }));
+            mView.DropDownItems.Add(MkItem("Εναλλαγή Dark / Light Θέμα", Keys.None, delegate { ChangeTheme(); }));
 
             ToolStripMenuItem mHelp = new ToolStripMenuItem("Βοήθεια");
             mHelp.DropDownItems.Add(MkItem("Συντομεύσεις & Σχετικά με το NillyNote Pro", Keys.None, delegate { ShowAboutDialog(); }));
@@ -1222,7 +1228,7 @@ namespace NillyNotePro
             {
                 try { Process.Start(new ProcessStartInfo("https://nillygraphics.com/terms-and-conditions/el/#free-software") { UseShellExecute = true }); } catch { }
             }));
-            mHelp.DropDownItems.Add(MkItem("Nilly graphics (Sotiris Christos) — nillygraphics.com", Keys.None, delegate
+            mHelp.DropDownItems.Add(MkItem("Nilly graphics — nillygraphics.com", Keys.None, delegate
             {
                 try { Process.Start(new ProcessStartInfo("https://nillygraphics.com/") { UseShellExecute = true }); } catch { }
             }));
@@ -1350,11 +1356,12 @@ namespace NillyNotePro
             Native.SetDarkTitlebar(Handle, _darkMode);
 
             BackColor = _theme.EditorBg;
+            StyleSuite();
             _tabBar.Theme = _theme;
             _tabBar.Invalidate();
 
-            _menuHost.BackColor = _theme.MenuBg;
-            _menu.BackColor = _theme.MenuBg;
+            _menuHost.BackColor = _theme.EditorBg;
+            _menu.BackColor = _theme.EditorBg;
             _menu.ForeColor = _theme.EditorFg;
             _menu.Renderer = new Win11MenuRenderer(_theme);
 
@@ -2667,6 +2674,7 @@ namespace NillyNotePro
 
         public void SwitchToTab(int index)
         {
+            HideStart();
             if (index < 0 || index >= _tabs.Count) return;
             if (_activeIdx >= 0 && _activeIdx < _tabs.Count && _activeIdx != index)
                 SyncActiveTabFromEditor();
@@ -2745,7 +2753,7 @@ namespace NillyNotePro
             if (index == _activeIdx) SyncActiveTabFromEditor();
             NoteTab t = _tabs[index];
 
-            bool hasUnsaved = t.IsDirty && (t.Kind == DocKind.Sheet || !string.IsNullOrEmpty(t.Content));
+            bool hasUnsaved = t.IsDirty;
             if (hasUnsaved)
             {
                 SwitchToTab(index);
@@ -2799,6 +2807,7 @@ namespace NillyNotePro
 
         private void OnEditorTextChanged(object sender, EventArgs e)
         {
+            HideStart();
             if (_switching) return;
             NoteTab t = ActiveTab;
             if (t == null) return;
@@ -3168,6 +3177,7 @@ namespace NillyNotePro
         // ====================================================================
         private void OpenFindBar(bool withReplace)
         {
+            HideStart();
             _findPanel.Visible = true;
             SetReplaceRowVisible(withReplace);
             NoteTab t = ActiveTab;
@@ -3632,7 +3642,7 @@ namespace NillyNotePro
         {
             MessageBox.Show(this,
                  "NillyNote Pro " + Assembly.GetExecutingAssembly().GetName().Version.ToString(3) + " — Ultra-Light Notepad + Word & Excel Basics\r\n" +
-                "created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/\r\n\r\n" +
+                "created by Nilly graphics — https://nillygraphics.com/\r\n\r\n" +
                 "Υποστηριζόμενα αρχεία (0 DLLs · 0 MB background RAM):\r\n" +
                 "• Σημειώσεις: .txt, .md, .log, .json, .xml, .ini, .srt\r\n" +
                 "• Word: .docx (R/W), .rtf (R/W), .odt (R/W), .doc (Ανάγνωση)\r\n" +
@@ -3875,8 +3885,9 @@ namespace NillyNotePro
                 }
                 if (path == null)
                 {
-                    path = Path.Combine(Path.GetTempPath(), "NillyNote_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt");
-                    File.WriteAllText(path, _editor.Text ?? "", new UTF8Encoding(false));
+                    if(!SaveActiveTab(true))return;
+                    path=ActiveTab.FilePath;
+                    if(string.IsNullOrEmpty(path))return;
                 }
                 Process.Start(new ProcessStartInfo(codeExe, "\"" + path + "\"") { WorkingDirectory = Path.GetDirectoryName(codeExe), UseShellExecute = true });
             }
@@ -3901,11 +3912,11 @@ namespace NillyNotePro
         {
             try
             {
-                string suiteTheme = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"NillySuite\suite.theme");
+                string suiteTheme = ThemePath;
                 bool hasLocal = File.Exists(_settingsPath);
                 if (hasLocal)
                 {
-                    string[] lines = File.ReadAllLines(_settingsPath, Encoding.UTF8);
+                    string[] lines = ReadPrivateText(_settingsPath).Split(new string[]{"\r\n","\n"},StringSplitOptions.RemoveEmptyEntries);
                     for (int i = 0; i < lines.Length; i++)
                     {
                         int eq = lines[i].IndexOf('=');
@@ -3922,19 +3933,19 @@ namespace NillyNotePro
                         else if (k == "Recent" && File.Exists(v)) _recentFiles.Add(v);
                     }
                 }
-                if (File.Exists(suiteTheme) && (!hasLocal || File.GetLastWriteTimeUtc(suiteTheme) > File.GetLastWriteTimeUtc(_settingsPath)))
+                if (File.Exists(suiteTheme))
                 {
                     string s = File.ReadAllText(suiteTheme, Encoding.ASCII).Trim();
                     if (s.Equals("light", StringComparison.OrdinalIgnoreCase)) _darkMode = false;
                     else if (s.Equals("dark", StringComparison.OrdinalIgnoreCase)) _darkMode = true;
                 }
             }
-            catch { }
+            catch { _unreadable=true; }
         }
 
-        private void SaveSession()
+        private bool SaveSession()
         {
-            if (_suppressExitSave) return;
+            if (_suppressExitSave || !Member || _unreadable) return false;
             try
             {
                 Directory.CreateDirectory(_appDataDir);
@@ -3965,20 +3976,20 @@ namespace NillyNotePro
                     {
                         if (t.Kind == DocKind.Word && !string.IsNullOrEmpty(t.RtfContent))
                         {
-                            draftFile = Path.Combine(_draftsDir, "tab_" + t.Id + ".rtf");
-                            File.WriteAllText(draftFile, t.RtfContent, new UTF8Encoding(false));
+                            draftFile = Path.Combine(_draftsDir, "tab_" + Guid.NewGuid().ToString("N") + ".rtf");
+                            WritePrivate(draftFile,Encoding.UTF8.GetBytes(t.RtfContent));
                             keepDrafts.Add(draftFile);
                         }
                         else if (t.Kind == DocKind.Sheet && t.Workbook != null)
                         {
-                            draftFile = Path.Combine(_draftsDir, "tab_" + t.Id + ".xlsx");
-                            SheetEngine.SaveWorkbook(draftFile, t.Workbook);
+                            draftFile = Path.Combine(_draftsDir, "tab_" + Guid.NewGuid().ToString("N") + ".xlsx");
+                            WritePrivate(draftFile, SheetEngine.DraftBytes(t.Workbook));
                             keepDrafts.Add(draftFile);
                         }
                         else
                         {
-                            draftFile = Path.Combine(_draftsDir, "tab_" + t.Id + ".txt");
-                            File.WriteAllText(draftFile, t.Content ?? "", new UTF8Encoding(false));
+                            draftFile = Path.Combine(_draftsDir, "tab_" + Guid.NewGuid().ToString("N") + ".txt");
+                            WritePrivate(draftFile,Encoding.UTF8.GetBytes(t.Content ?? ""));
                             keepDrafts.Add(draftFile);
                         }
                     }
@@ -3987,13 +3998,14 @@ namespace NillyNotePro
                         t.Id, t.EncodingName, t.LineEnding, t.SelStart, t.IsDirty ? "1" : "0",
                         t.FilePath ?? "", draftFile, kindTag, t.ProtectedOfficePath ?? "", t.LastDiskWriteUtc.Ticks));
                 }
-                File.WriteAllText(_settingsPath, sb.ToString(), new UTF8Encoding(false));
+                WritePrivate(_settingsPath,Encoding.UTF8.GetBytes(sb.ToString()));
 
                 // Clean stale draft files
                 foreach (string f in Directory.GetFiles(_draftsDir, "tab_*.*"))
                     if (!keepDrafts.Contains(f)) { try { File.Delete(f); } catch { } }
             }
-            catch { }
+            catch { return false; }
+            return true;
         }
 
         private static void RestoreOfficeProtection(NoteTab tab, string[] fields)
@@ -4012,7 +4024,7 @@ namespace NillyNotePro
             try
             {
                 if (!File.Exists(_settingsPath)) return;
-                string[] lines = File.ReadAllLines(_settingsPath, Encoding.UTF8);
+                string[] lines = ReadPrivateText(_settingsPath).Split(new string[]{"\r\n","\n"},StringSplitOptions.RemoveEmptyEntries);
                 int active = 0;
                 for (int i = 0; i < lines.Length; i++)
                 {
@@ -4027,6 +4039,7 @@ namespace NillyNotePro
                         bool dirty = (p[4] == "1");
                         string fp = p[5];
                         string draft = p[6];
+                        if (draft.Length>0 && (!String.Equals(Path.GetDirectoryName(Path.GetFullPath(draft)),_draftsDir,StringComparison.OrdinalIgnoreCase) || !File.Exists(draft))) throw new InvalidDataException();
                         string kindTag = p.Length >= 8 ? p[7] : "T";
                         DocKind kind = (kindTag == "W") ? DocKind.Word : (kindTag == "S" ? DocKind.Sheet : OfficeFormat.DetectKind(fp));
 
@@ -4039,7 +4052,7 @@ namespace NillyNotePro
                             RestoreOfficeProtection(wt, p);
                             if (dirty && !string.IsNullOrEmpty(draft) && File.Exists(draft))
                             {
-                                wt.RtfContent = File.ReadAllText(draft, Encoding.UTF8);
+                                wt.RtfContent = ReadPrivateText(draft);
                                 wt.IsDirty = true;
                             }
                             else if (wt.FilePath != null)
@@ -4057,7 +4070,7 @@ namespace NillyNotePro
                             }
                             else if (!string.IsNullOrEmpty(draft) && File.Exists(draft))
                             {
-                                wt.RtfContent = File.ReadAllText(draft, Encoding.UTF8);
+                                wt.RtfContent = ReadPrivateText(draft);
                                 wt.IsDirty = false;
                             }
                             else continue;
@@ -4075,7 +4088,7 @@ namespace NillyNotePro
                             RestoreOfficeProtection(st, p);
                             if (dirty && !string.IsNullOrEmpty(draft) && File.Exists(draft))
                             {
-                                st.Workbook = SheetEngine.LoadWorkbook(draft);
+                                st.Workbook = SheetEngine.DraftWorkbook(ReadPrivate(draft));
                                 st.IsDirty = true;
                             }
                             else if (st.FilePath != null)
@@ -4085,7 +4098,7 @@ namespace NillyNotePro
                             }
                             else if (!string.IsNullOrEmpty(draft) && File.Exists(draft))
                             {
-                                st.Workbook = SheetEngine.LoadWorkbook(draft);
+                                st.Workbook = SheetEngine.DraftWorkbook(ReadPrivate(draft));
                                 st.IsDirty = false;
                             }
                             else continue;
@@ -4101,12 +4114,12 @@ namespace NillyNotePro
                             savedContent = TextUtils.ReadFileAutoDetect(fp, out dEnc, out dEol);
                             enc = dEnc; eol = dEol;
                             content = (dirty && !string.IsNullOrEmpty(draft) && File.Exists(draft))
-                                ? TextUtils.NormalizeToCrlf(File.ReadAllText(draft, Encoding.UTF8))
+                                ? TextUtils.NormalizeToCrlf(ReadPrivateText(draft))
                                 : savedContent;
                         }
                         else if (!string.IsNullOrEmpty(draft) && File.Exists(draft))
                         {
-                            content = TextUtils.NormalizeToCrlf(File.ReadAllText(draft, Encoding.UTF8));
+                            content = TextUtils.NormalizeToCrlf(ReadPrivateText(draft));
                             savedContent = "";
                             fp = null;
                         }
@@ -4127,7 +4140,7 @@ namespace NillyNotePro
                 }
                 if (_tabs.Count > 0) SwitchToTab(Math.Max(0, Math.Min(_tabs.Count - 1, active)));
             }
-            catch { }
+            catch { _unreadable=true; }
         }
 
         // ====================================================================
@@ -4208,9 +4221,10 @@ namespace NillyNotePro
         {
             if (_autoSaveTimer != null) _autoSaveTimer.Stop();
             SyncActiveTabFromEditor();
-            // Save the current session when closing the window.
-            SaveSession();
+            if (!_suppressExitSave && !SaveSession() && !ConfirmUnsaved()) e.Cancel=true;
             base.OnFormClosing(e);
+            if(e.Cancel && !_suppressExitSave) _autoSaveTimer.Start();
+            else if(!e.Cancel && _autoSaveTimer!=null) _autoSaveTimer.Dispose();
         }
     }
 
@@ -4236,9 +4250,18 @@ namespace NillyNotePro
                     ForwardToRunningInstance(args);
                     return 0;
                 }
-                MainForm mf = new MainForm(args, false);
-                mf.Shown += delegate { Native.TrimMemory(); };
-                Application.Run(SuiteUpdater.Attach(mf, "nillynote-pro", "NillyNote-Pro", "Install_NillyNotePro.ps1"));
+                bool reload;
+                do {
+                    FileStream lease=null;
+                    try {lease=NillyShellAI.AccountScope.Open(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),true);}
+                    catch(IOException){} catch(UnauthorizedAccessException){}
+                    using(lease)
+                    using(var mf=new MainForm(args,false,lease)) {
+                        mf.Shown += delegate { Native.TrimMemory(); };
+                        Application.Run(SuiteUpdater.Attach(mf,"nillynote-pro","NillyNote-Pro","Install_NillyNotePro.ps1"));
+                        reload=mf.ReloadProfile; args=null;
+                    }
+                }while(reload);
             }
             return 0;
         }
@@ -5146,7 +5169,7 @@ namespace NillyNotePro
             public void Show(AkButton anchor, string text)
             {
                 if (_anchor != null) Hide(_anchor);
-                _tip.BackColor = anchor.Dark ? System.Drawing.Color.FromArgb(34, 36, 38) : System.Drawing.Color.White;
+                _tip.BackColor = anchor.Dark ? System.Drawing.Color.FromArgb(30, 32, 39) : System.Drawing.Color.White;
                 _tip.ForeColor = anchor.Dark ? System.Drawing.Color.FromArgb(242, 244, 247) : System.Drawing.Color.FromArgb(26, 29, 33);
                 _anchor = anchor;
                 _shownAt = System.Environment.TickCount;
@@ -5191,7 +5214,7 @@ namespace NillyNotePro
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
-            System.Drawing.Color parentBg = Parent != null ? Parent.BackColor : (Dark ? System.Drawing.Color.FromArgb(29, 31, 32) : System.Drawing.Color.FromArgb(248, 249, 250));
+            System.Drawing.Color parentBg = Parent != null ? Parent.BackColor : (Dark ? System.Drawing.Color.FromArgb(20, 21, 25) : System.Drawing.Color.FromArgb(248, 249, 250));
             g.Clear(parentBg);
 
             System.Drawing.Color accent = Dark ? System.Drawing.Color.FromArgb(252, 150, 31) : System.Drawing.Color.FromArgb(224, 118, 12);
@@ -5201,7 +5224,7 @@ namespace NillyNotePro
             System.Drawing.Color border = Dark ? System.Drawing.Color.FromArgb(58, 62, 66) : System.Drawing.Color.FromArgb(210, 216, 224);
             System.Drawing.Color borderHov = Dark ? System.Drawing.Color.FromArgb(84, 89, 95) : System.Drawing.Color.FromArgb(176, 184, 196);
             System.Drawing.Color fgMain = Dark ? System.Drawing.Color.FromArgb(242, 244, 247) : System.Drawing.Color.FromArgb(26, 29, 33);
-            System.Drawing.Color fgMuted = Dark ? System.Drawing.Color.FromArgb(154, 160, 168) : System.Drawing.Color.FromArgb(95, 104, 116);
+            System.Drawing.Color fgMuted = Dark ? System.Drawing.Color.FromArgb(166, 177, 196) : System.Drawing.Color.FromArgb(95, 104, 116);
             System.Drawing.Color fgDis = Dark ? System.Drawing.Color.FromArgb(92, 97, 104) : System.Drawing.Color.FromArgb(170, 178, 188);
 
             bool en = Enabled;

@@ -1,6 +1,6 @@
 ﻿# ============================================================================
 # NillyNote Pro — Universal Windows 10/11 Installer (Zero Admin · Portable)
-# created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/
+# created by Nilly graphics — https://nillygraphics.com/
 # Ultra-Light Native Windows 11 Pro Notepad (Tabs, Auto-Session, Pin & Tools)
 # ============================================================================
 param([switch]$Silent)
@@ -14,7 +14,7 @@ $srcPath = Join-Path $root 'desktop\NillyNotePro.cs'
 Write-Host ''
 Write-Host '  ============================================================' -ForegroundColor Cyan
 Write-Host '   NillyNote Pro — Ultra-Light Windows 11 Pro Notepad' -ForegroundColor White
-Write-Host '   created by Nilly graphics (Sotiris Christos)' -ForegroundColor DarkGray
+Write-Host '   created by Nilly graphics' -ForegroundColor DarkGray
 Write-Host '   https://nillygraphics.com/' -ForegroundColor DarkGray
 Write-Host '  ============================================================' -ForegroundColor Cyan
 Write-Host ''
@@ -33,11 +33,11 @@ if ($needBuild) {
     if (-not (Test-Path $csc)) { throw 'Δεν βρέθηκε ο .NET Framework 4.x C# compiler (csc.exe).' }
     Write-Host '  [1/3] Μεταγλώττιση NillyNotePro.exe (Notepad + Word & Excel Basics · 0 DLLs)...' -ForegroundColor Yellow
     $cscArgs = @(
-        '/nologo', '/target:winexe', '/optimize+', '/debug-', '/filealign:512', '/utf8output', '/platform:anycpu', "/out:$exePath",
+        '/noconfig', '/nologo', '/target:winexe', '/optimize+', '/debug-', '/filealign:512', '/utf8output', '/platform:anycpu', "/out:$exePath",
         '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
-        '/r:System.Xml.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll'
+        '/r:System.Security.dll', '/r:System.Xml.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll'
     )
-    if (Test-Path $icoPath) { $cscArgs += "/win32icon:$icoPath" }
+    if (Test-Path $icoPath) { $cscArgs += "/win32icon:$icoPath", "/resource:$icoPath,NillyNotePro.ico" }
     foreach ($f in $csFiles) { $cscArgs += $f.FullName }
     & $csc @cscArgs
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exePath)) {

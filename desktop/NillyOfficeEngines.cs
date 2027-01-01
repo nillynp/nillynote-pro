@@ -1,6 +1,6 @@
-// ============================================================================
+﻿// ============================================================================
 // NillyNote Pro — Zero-DLL Native Office Engines (Word + Excel + Formulas)
-// created by Nilly graphics (Sotiris Christos) — https://nillygraphics.com/
+// created by Nilly graphics — https://nillygraphics.com/
 // Strictly C# 5 compatible (.NET Framework 4.x csc.exe — 0 external DLLs)
 // Word : .docx (R/W), .rtf (R/W), .odt (R/W), .doc (OLE2 Read), .html/.htm (R)
 // Excel: .xlsx (R/W), .csv/.tsv (R/W), .ods (R/W), .xls (OLE2 BIFF8 Read)
@@ -2690,6 +2690,19 @@ namespace NillyNotePro
         private static void WriteXlsx(string path, WorkbookData wb)
         {
             using (FileStream fs = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+                WriteXlsx(fs, wb);
+        }
+        internal static byte[] DraftBytes(WorkbookData wb) {
+            using(var stream=new MemoryStream()) { WriteXlsx(stream,wb);return stream.ToArray(); }
+        }
+        internal static WorkbookData DraftWorkbook(byte[] bytes) {
+            var wb=ParseXlsx(bytes);
+            if(wb.Sheets.Count==0)wb.Sheets.Add(new SheetData("Φύλλο 1"));
+            FormulaEngine.RecalculateWorkbook(wb);
+            return wb;
+        }
+        private static void WriteXlsx(Stream fs, WorkbookData wb)
+        {
             using (ZipArchive za = new ZipArchive(fs, ZipArchiveMode.Create))
             {
                 // Shared string table
